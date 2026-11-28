@@ -49,6 +49,11 @@ function(protocache_configure_library target_name)
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
             $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     )
+endfunction()
+
+function(protocache_add_objects target_name)
+    add_library(${target_name} OBJECT ${ARGN})
+    target_include_directories(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     if(PROTOCACHE_USE_NATIVE_OPT)
         if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(${target_name} PRIVATE -march=native)
@@ -61,7 +66,7 @@ function(protocache_configure_library target_name)
     endif()
 endfunction()
 
-set(PROTOCACHE_CORE_SOURCES
+protocache_add_objects(protocache-core-objects
     src/access.cc
     src/hash.cc
     src/perfect_hash.cc
@@ -69,25 +74,34 @@ set(PROTOCACHE_CORE_SOURCES
     src/utils.cc
 )
 
-add_library(protocache-lite STATIC ${PROTOCACHE_CORE_SOURCES})
+set_target_properties(protocache-core-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(protocache-lite STATIC $<TARGET_OBJECTS:protocache-core-objects>)
 add_library(ProtoCache::protocache-lite ALIAS protocache-lite)
 protocache_configure_library(protocache-lite)
-set_target_properties(protocache-lite PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(PROTOCACHE_EXTENSION_SOURCES
+protocache_add_objects(protocache-extension-objects
     src/extension/deserialize.cc
     src/extension/reflection.cc
     src/extension/serialize.cc
     src/extension/utils.cc
 )
 
-add_library(protocache STATIC ${PROTOCACHE_CORE_SOURCES} ${PROTOCACHE_EXTENSION_SOURCES})
+target_link_libraries(protocache-extension-objects PRIVATE protobuf::libprotobuf Threads::Threads)
+if(PROTOCACHE_BUILD_SHARED)
+    set_target_properties(protocache-extension-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+set(PROTOCACHE_FULL_OBJECTS
+    $<TARGET_OBJECTS:protocache-core-objects>
+    $<TARGET_OBJECTS:protocache-extension-objects>
+)
+
+add_library(protocache STATIC ${PROTOCACHE_FULL_OBJECTS})
 add_library(ProtoCache::protocache ALIAS protocache)
 protocache_configure_library(protocache)
 target_link_libraries(protocache PUBLIC protobuf::libprotobuf Threads::Threads)
 
 if(PROTOCACHE_BUILD_SHARED)
-    add_library(protocache-shared SHARED ${PROTOCACHE_CORE_SOURCES} ${PROTOCACHE_EXTENSION_SOURCES})
+    add_library(protocache-shared SHARED ${PROTOCACHE_FULL_OBJECTS})
     add_library(ProtoCache::protocache-shared ALIAS protocache-shared)
     protocache_configure_library(protocache-shared)
     target_link_libraries(protocache-shared PUBLIC protobuf::libprotobuf Threads::Threads)

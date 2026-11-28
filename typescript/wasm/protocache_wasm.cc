@@ -282,27 +282,15 @@ int32_t pc_ph_build(
     }
 
     PackedKeyReader reader(keys, spans, key_count);
-    auto perfect_hash = protocache::PerfectHashObject::Build(
-        reader, (flags & PC_PH_TRUST_UNIQUE) != 0);
+    auto allocation = std::make_unique<Allocation>();
+    auto perfect_hash = protocache::PerfectHashObject::BuildWithOrder(
+        reader, allocation->slot_to_input, (flags & PC_PH_TRUST_UNIQUE) != 0);
     if (!perfect_hash) {
       return Fail(PC_WASM_BUILD_FAILED);
     }
 
-    auto allocation = std::make_unique<Allocation>();
     const auto index = perfect_hash.Data();
     allocation->index.assign(index.begin(), index.end());
-    allocation->slot_to_input.resize(key_count);
-    std::vector<uint8_t> occupied(key_count);
-
-    for (uint32_t input = 0; input < key_count; ++input) {
-      const auto& span = spans[input];
-      const auto slot = perfect_hash.Locate(keys + span.offset, span.length);
-      if (slot >= key_count || occupied[slot] != 0) {
-        return Fail(PC_WASM_INTERNAL_ERROR);
-      }
-      occupied[slot] = 1;
-      allocation->slot_to_input[slot] = input;
-    }
 
     result->index_ptr = ToAddress(allocation->index.data());
     result->index_len = static_cast<uint32_t>(allocation->index.size());

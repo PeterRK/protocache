@@ -315,23 +315,15 @@ public:
 			memo.push_back(&p);
 		}
 		MapKeyReader<KeyEX,ValEX> reader(memo);
-		auto index = PerfectHashObject::Build(reader, true);
+		std::vector<uint32_t> slot_to_input;
+		auto index = PerfectHashObject::BuildWithOrder(reader, slot_to_input, true);
 		if (!index) {
 			return false;
 		}
-		reader.Reset();
-		std::vector<const std::pair<const KeyEX,ValEX>*> book(memo.size());
-		for (size_t i = 0; i < memo.size(); i++) {
-			auto key = reader.Read();
-			auto pos = index.Locate(key.data(), key.size());
-			assert(pos < book.size());
-			book[pos] = memo[i];
-		}
-
-		std::vector<std::pair<Unit,Unit>> units(book.size());
+		std::vector<std::pair<Unit,Unit>> units(slot_to_input.size());
 		auto last = buf.Size();
-		for (size_t i = book.size(); i-- > 0;) {
-			auto& pair = *book[i];
+		for (size_t i = slot_to_input.size(); i-- > 0;) {
+			auto& pair = *memo[slot_to_input[i]];
 			if (!::protocache::Serialize(pair.second, end, buf, units[i].second)
 				|| !::protocache::Serialize(pair.first, buf, units[i].first)) {
 				return false;

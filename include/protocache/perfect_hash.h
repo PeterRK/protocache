@@ -55,7 +55,11 @@ public:
 	uint32_t Locate(const uint8_t* key, unsigned key_len) const noexcept;
 
 	static PerfectHashObject Build(KeyReader& source, bool no_check=false);
+	// On success, slot_to_input[slot] is the key's index in source read order.
+	static PerfectHashObject BuildWithOrder(KeyReader& source, std::vector<uint32_t>& slot_to_input,
+										   bool no_check=false);
 private:
+	static PerfectHashObject BuildImpl(KeyReader& source, bool no_check, std::vector<uint32_t>* slot_to_input);
 	std::unique_ptr<uint8_t[]> buffer_;
 	PerfectHashObject() noexcept = default;
 };

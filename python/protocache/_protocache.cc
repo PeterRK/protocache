@@ -856,9 +856,25 @@ static PyObject* MapView_get(MapView* self, PyObject* args) {
 }
 
 struct MapEntry {
-	PyObject* key = nullptr;
-	PyObject* value = nullptr;
-	std::string key_bytes;
+	PyObjectPtr key;
+	PyObjectPtr value;
+	protocache::Slice<char> text;
+	protocache::Unit number{};
+
+	protocache::Slice<char> KeyBytes() const {
+		if (text.data() != nullptr) {
+			return text;
+		}
+		return {reinterpret_cast<const char*>(number.data), number.len * sizeof(uint32_t)};
+	}
+
+	bool SerializeKey(protocache::Buffer& buf, protocache::Unit& unit) const {
+		if (text.data() != nullptr) {
+			return protocache::Serialize(text, buf, unit);
+		}
+		unit = number;
+		return true;
+	}
 };
 
 struct PyKeyReader final : public protocache::KeyReader {
@@ -869,7 +885,7 @@ struct PyKeyReader final : public protocache::KeyReader {
 		if (idx_ >= entries_.size()) {
 			return {};
 		}
-		auto& key = entries_[idx_++].key_bytes;
+		auto key = entries_[idx_++].KeyBytes();
 		return {reinterpret_cast<const uint8_t*>(key.data()), key.size()};
 	}
 
@@ -1274,12 +1290,9 @@ static bool LongIsZero(PyObject* value) {
 	if (PyBool_Check(value) || !PyLong_Check(value)) {
 		return false;
 	}
-	auto zero = PyLong_AsLongLong(value);
-	if (PyErr_Occurred()) {
-		PyErr_Clear();
-		return false;
-	}
-	return zero == 0;
+	// Valid uint64 values can exceed LLONG_MAX. Overflow here also means nonzero.
+	int overflow;
+	return PyLong_AsLongLongAndOverflow(value, &overflow) == 0;
 }
 
 static bool FloatIsZero(PyObject* value) {
@@ -1613,7 +1626,11 @@ static bool SerializeMessageObject(PyObject* obj, const Schema& schema, protocac
 template <typename T>
 static bool ReadNumber(PyObject* value, T* out) {
 	if constexpr (std::is_floating_point_v<T>) {
-		auto v = PyFloat_AsDouble(value);
+		if (PyFloat_CheckExact(value)) {
+			*out = static_cast<T>(PyFloat_AS_DOUBLE(value));
+			return true;
+		}
+		auto v = PyLong_CheckExact(value) ? PyLong_AsDouble(value) : PyFloat_AsDouble(value);
 		if (PyErr_Occurred()) {
 			return false;
 		}
@@ -1687,16 +1704,18 @@ static bool SerializeStringLike(PyObject* value, bool text, protocache::Buffer& 
 }
 
 template <typename T>
-static bool KeyNumberBytes(PyObject* key, std::string* out) {
+static bool KeyNumberBytes(PyObject* key, MapEntry& entry) {
 	T v;
 	if (!NumberKey(key, &v)) {
 		return false;
 	}
-	out->assign(reinterpret_cast<const char*>(&v), sizeof(v));
+	entry.number.len = sizeof(v) / sizeof(uint32_t);
+	std::memcpy(entry.number.data, &v, sizeof(v));
 	return true;
 }
 
-static bool KeyBytes(PyObject* key, int kind, std::string* out) {
+static bool PrepareMapKey(MapEntry& entry, int kind) {
+	auto key = entry.key.get();
 	switch (kind) {
 		case KIND_STRING:
 		{
@@ -1708,49 +1727,18 @@ static bool KeyBytes(PyObject* key, int kind, std::string* out) {
 			if (!CheckStringKeySize(size)) {
 				return false;
 			}
-			out->assign(data, static_cast<size_t>(size));
+			entry.text = {data, static_cast<size_t>(size)};
 			return true;
 		}
 		case KIND_I32:
 		case KIND_ENUM:
-			return KeyNumberBytes<int32_t>(key, out);
+			return KeyNumberBytes<int32_t>(key, entry);
 		case KIND_U32:
-			return KeyNumberBytes<uint32_t>(key, out);
+			return KeyNumberBytes<uint32_t>(key, entry);
 		case KIND_I64:
-			return KeyNumberBytes<int64_t>(key, out);
+			return KeyNumberBytes<int64_t>(key, entry);
 		case KIND_U64:
-			return KeyNumberBytes<uint64_t>(key, out);
-		default:
-			PyErr_SetString(PyExc_ValueError, "unsupported ProtoCache map key type");
-			return false;
-	}
-}
-
-template <typename T>
-static bool SerializeCachedNumberMapKey(const MapEntry& entry, protocache::Buffer& buf, protocache::Unit& unit) {
-	if (entry.key_bytes.size() != sizeof(T)) {
-		PyErr_SetString(PyExc_ValueError, "invalid cached ProtoCache map key");
-		return false;
-	}
-	T value;
-	std::memcpy(&value, entry.key_bytes.data(), sizeof(T));
-	return protocache::Serialize(value, buf, unit);
-}
-
-static bool SerializeCachedMapKey(const MapEntry& entry, int kind, protocache::Buffer& buf, protocache::Unit& unit) {
-	switch (kind) {
-		case KIND_STRING:
-			return protocache::Serialize(
-					protocache::Slice<char>(entry.key_bytes.data(), entry.key_bytes.size()), buf, unit);
-		case KIND_I32:
-		case KIND_ENUM:
-			return SerializeCachedNumberMapKey<int32_t>(entry, buf, unit);
-		case KIND_U32:
-			return SerializeCachedNumberMapKey<uint32_t>(entry, buf, unit);
-		case KIND_I64:
-			return SerializeCachedNumberMapKey<int64_t>(entry, buf, unit);
-		case KIND_U64:
-			return SerializeCachedNumberMapKey<uint64_t>(entry, buf, unit);
+			return KeyNumberBytes<uint64_t>(key, entry);
 		default:
 			PyErr_SetString(PyExc_ValueError, "unsupported ProtoCache map key type");
 			return false;
@@ -1877,38 +1865,30 @@ static bool SerializeMapObject(PyObject* value, const CompiledType& type,
 	Py_ssize_t i = 0;
 	PyObject* key = nullptr;
 	PyObject* item = nullptr;
+	// Conversions may call Python. Keep the original values and UTF-8 key storage alive.
 	while (PyDict_Next(value, &pos, &key, &item)) {
 		auto idx = static_cast<size_t>(i++);
-		entries[idx].key = key;
-		entries[idx].value = item;
-		if (!KeyBytes(key, type.key_kind, &entries[idx].key_bytes)) {
+		entries[idx].key.reset(Py_NewRef(key));
+		entries[idx].value.reset(Py_NewRef(item));
+	}
+	for (auto& entry : entries) {
+		if (!PrepareMapKey(entry, type.key_kind)) {
 			return false;
 		}
 	}
 	PyKeyReader reader(entries);
-	auto index = protocache::PerfectHashObject::Build(reader, true);
+	std::vector<uint32_t> slot_to_input;
+	auto index = protocache::PerfectHashObject::BuildWithOrder(reader, slot_to_input, true);
 	if (!index) {
 		PyErr_SetString(PyExc_ValueError, "failed to build ProtoCache map index");
 		return false;
 	}
-	reader.Reset();
-	std::vector<int> book(static_cast<size_t>(n));
-	for (Py_ssize_t i = 0; i < n; i++) {
-		auto key = reader.Read();
-		auto pos = index.Locate(key.data(), key.size());
-		if (pos >= book.size()) {
-			PyErr_SetString(PyExc_ValueError, "failed to place ProtoCache map key");
-			return false;
-		}
-		book[pos] = static_cast<int>(i);
-	}
-
 	std::vector<std::pair<protocache::Unit, protocache::Unit>> units(static_cast<size_t>(n));
 	auto last = buf.Size();
 	for (Py_ssize_t i = n; i-- > 0;) {
-		const auto& entry = entries[static_cast<size_t>(book[static_cast<size_t>(i)])];
-		if (!SerializeValue(entry.value, type, buf, units[static_cast<size_t>(i)].second) ||
-			!SerializeCachedMapKey(entry, type.key_kind, buf, units[static_cast<size_t>(i)].first)) {
+		const auto& entry = entries[slot_to_input[static_cast<size_t>(i)]];
+		if (!SerializeValue(entry.value.get(), type, buf, units[static_cast<size_t>(i)].second) ||
+			!entry.SerializeKey(buf, units[static_cast<size_t>(i)].first)) {
 			return false;
 		}
 	}

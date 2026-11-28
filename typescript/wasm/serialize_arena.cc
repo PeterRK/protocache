@@ -263,17 +263,9 @@ bool SerializeMapNode(
   }
 
   ArenaKeyReader reader(keys);
-  auto perfect_hash = protocache::PerfectHashObject::Build(reader, true);
+  std::vector<uint32_t> slot_to_input;
+  auto perfect_hash = protocache::PerfectHashObject::BuildWithOrder(reader, slot_to_input, true);
   if (!perfect_hash) return false;
-
-  std::vector<uint32_t> slot_to_input(node.count);
-  std::vector<uint8_t> occupied(node.count);
-  for (uint32_t input = 0; input < node.count; ++input) {
-    const auto slot = perfect_hash.Locate(keys[input].data(), keys[input].size());
-    if (slot >= node.count || occupied[slot] != 0) return false;
-    occupied[slot] = 1;
-    slot_to_input[slot] = input;
-  }
 
   const auto last = buffer.Size();
   std::vector<std::pair<protocache::Unit, protocache::Unit>> units(node.count);

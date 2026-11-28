@@ -237,25 +237,17 @@ bool SerializeContext::SerializeMapFieldByKey(
 	}
 
 	VectorReader<T> reader(keys);
-	auto index = PerfectHashObject::Build(reader, true);
+	std::vector<uint32_t> slot_to_input;
+	auto index = PerfectHashObject::BuildWithOrder(reader, slot_to_input, true);
 	if (!index) {
 		return false;
 	}
 
-	reader.Reset();
-	std::vector<int> book(keys.size());
-	for (size_t i = 0; i < book.size(); i++) {
-		auto key = reader.Read();
-		auto pos = index.Locate(key.data(), key.size());
-		assert(pos < book.size());
-		book[pos] = static_cast<int>(i);
-	}
-
 	auto last = buf_.Size();
-	std::vector<std::pair<Unit,Unit>> units(book.size());
+	std::vector<std::pair<Unit,Unit>> units(slot_to_input.size());
 	std::unique_ptr<google::protobuf::Message> tmp(pairs.NewMessage());
-	for (size_t i = book.size(); i-- > 0;) {
-		auto pair_index = book[i];
+	for (size_t i = slot_to_input.size(); i-- > 0;) {
+		auto pair_index = slot_to_input[i];
 		auto& pair = pairs.Get(pair_index, tmp.get());
 		auto pair_reflection = pair.GetReflection();
 		if (!SerializeSimpleField(pair, pair_reflection, value_field, units[i].second)

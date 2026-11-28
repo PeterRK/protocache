@@ -205,11 +205,11 @@ uint32_t PerfectHashObject::Locate(const uint8_t* key, unsigned key_len) const n
 	return PerfectHash::Locate(slots);
 }
 
-uint32_t PerfectHash::Locate(uint32_t slots[]) const noexcept {
-	auto header = reinterpret_cast<const Header*>(data_);
+static uint32_t LocateSlots(const uint8_t* data, uint32_t section, const uint32_t slots[]) noexcept {
+	auto header = reinterpret_cast<const Header*>(data);
 	auto size = RealSize(header->size);
-	auto bitmap = data_ + sizeof(Header);
-	auto table = bitmap + BitmapSize(section_);
+	auto bitmap = data + sizeof(Header);
+	auto table = bitmap + BitmapSize(section);
 	auto m = Bit2(bitmap,slots[0]) +
 			 Bit2(bitmap,slots[1]) + Bit2(bitmap,slots[2]);
 
@@ -229,6 +229,10 @@ uint32_t PerfectHash::Locate(uint32_t slots[]) const noexcept {
 	auto block = reinterpret_cast<const uint64_t*>(bitmap)[a];
 	block |= 0xffffffffffffffffUL << (b<<1);
 	return off + CountValidSlot(block);
+}
+
+uint32_t PerfectHash::Locate(uint32_t slots[]) const noexcept {
+	return LocateSlots(data_, section_, slots);
 }
 
 template <typename Word>
@@ -429,7 +433,8 @@ static inline uint32_t GetSeed() {
 #endif
 
 template <typename Word>
-static std::unique_ptr<uint8_t[]> Build(KeyReader& source, uint32_t& data_size, bool no_check) {
+static std::unique_ptr<uint8_t[]> Build(KeyReader& source, uint32_t& data_size, bool no_check,
+										std::vector<uint32_t>* slot_to_input) {
 	auto total = source.Total();
 	auto section = Section(total);
 	auto bmsz = BitmapSize(section);
@@ -513,27 +518,49 @@ L_done:
 		}
 		assert(cnt == total);
 	}
+	if (slot_to_input != nullptr) {
+		// Peeling updates links, but preserves each input key's three vertices.
+		slot_to_input->resize(total);
+		for (uint32_t i = 0; i < total; ++i) {
+			const auto& edge = graph.edges[i];
+			const uint32_t slots[] = {edge[0].slot, edge[1].slot + section, edge[2].slot + section*2};
+			(*slot_to_input)[LocateSlots(data, section, slots)] = i;
+		}
+	}
 	data_size = bytes;
 	return out;
 }
 
 PerfectHashObject PerfectHashObject::Build(KeyReader& source, bool no_check) {
+	return BuildImpl(source, no_check, nullptr);
+}
+
+PerfectHashObject PerfectHashObject::BuildWithOrder(KeyReader& source, std::vector<uint32_t>& slot_to_input,
+												   bool no_check) {
+	return BuildImpl(source, no_check, &slot_to_input);
+}
+
+PerfectHashObject PerfectHashObject::BuildImpl(KeyReader& source, bool no_check,
+											  std::vector<uint32_t>* slot_to_input) {
 	PerfectHashObject out;
 	auto total = source.Total();
 	if (total >= (1U << 28U)) {
 		return out;
 	}
 	if (total > UINT16_MAX) {
-		out.buffer_ = ::protocache::Build<uint32_t>(source, out.data_size_, no_check);
+		out.buffer_ = ::protocache::Build<uint32_t>(source, out.data_size_, no_check, slot_to_input);
 	} else if (total > UINT8_MAX) {
-		out.buffer_ = ::protocache::Build<uint16_t>(source, out.data_size_, no_check);
+		out.buffer_ = ::protocache::Build<uint16_t>(source, out.data_size_, no_check, slot_to_input);
 	} else if (total > 1) {
-		out.buffer_ = ::protocache::Build<uint8_t>(source, out.data_size_, no_check);
+		out.buffer_ = ::protocache::Build<uint8_t>(source, out.data_size_, no_check, slot_to_input);
 	} else {
 		out.buffer_.reset(new uint8_t[4+sizeof(Divisor)]);
 		*reinterpret_cast<Divisor*>(out.buffer_.get()) = 0;
 		*reinterpret_cast<uint32_t*>(out.buffer_.get()+sizeof(Divisor)) = total;
 		out.data_size_ = 4;
+		if (slot_to_input != nullptr) {
+			slot_to_input->assign(total, 0);
+		}
 	}
 	if (out.buffer_ != nullptr) {
 		out.data_ = out.buffer_.get()+sizeof(Divisor);

@@ -322,10 +322,54 @@ class ProtoCachePythonTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             pc.Map({"a": 1}).Serialize()
 
+    def test_map_key_serialization(self):
+        for kind, keys in (
+            (pc.STRING, ["", "a\0b", "中文" * 100]),
+            (pc.I32, [-(1 << 31), 0, (1 << 31) - 1]),
+            (pc.U32, [0, 1 << 31, (1 << 32) - 1]),
+            (pc.I64, [-(1 << 63), 0, (1 << 63) - 1]),
+            (pc.U64, [0, 1 << 63, (1 << 64) - 1]),
+        ):
+            with self.subTest(kind=kind):
+                class Numbers(pc.Map):
+                    schema = (kind, pc.I32, None)
+
+                source = Numbers({key: i for i, key in enumerate(keys)})
+                self.assertEqual(Numbers.Deserialize(source.Serialize()), source)
+
     def test_serialize_type_conversion_boundaries(self):
         loaded = test_pc.Main.Deserialize(test_pc.Main(f32=1, f64=2).Serialize())
         self.assertEqual(loaded.f32, 1.0)
         self.assertEqual(loaded.f64, 2.0)
+
+        class Number:
+            def __float__(self):
+                return 2.5
+
+        class IntWithFloat(int):
+            def __float__(self):
+                return 3.5
+
+        class Index:
+            def __index__(self):
+                return 4
+
+        values = [1, Number(), IntWithFloat(7), Index(), -0.0]
+        loaded = test_pc.Main.Deserialize(test_pc.Main(f32v=values, f64v=values).Serialize())
+        for decoded in (loaded.f32v, loaded.f64v):
+            self.assertEqual(decoded, [1.0, 2.5, 3.5, 4.0, -0.0])
+            self.assertEqual(math.copysign(1, decoded[-1]), -1)
+        with self.assertRaises(OverflowError):
+            test_pc.Main(f64v=[1 << 1100]).Serialize()
+        with self.assertRaises(TypeError):
+            test_pc.Main(f32v=[1.0, object()]).Serialize()
+
+        for value in (0, 1 << 63, (1 << 64) - 1):
+            loaded = test_pc.Main.Deserialize(test_pc.Main(u64=value).Serialize())
+            self.assertEqual(loaded.u64, value)
+            self.assertEqual(loaded.HasField(test_pc.Main._field_u64), value != 0)
+        with self.assertRaises(OverflowError):
+            test_pc.Main(u64=1 << 64).Serialize()
 
         with self.assertRaises(TypeError):
             test_pc.Main(flag="yes").Serialize()

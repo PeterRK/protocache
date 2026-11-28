@@ -64,3 +64,23 @@ TEST(PerfectHash, Big) {
 	DoTest(65535);
 	DoTest(100000);
 }
+
+TEST(PerfectHash, SlotToInput) {
+	std::vector<uint32_t> order;
+	for (unsigned size : {2U, 1U, 0U, 24U, 25U, 255U, 256U, 65535U, 65536U}) {
+		std::vector<std::string> keys(size);
+		for (unsigned i = 0; i < size; ++i) {
+			keys[i] = std::to_string(i);
+		}
+		StrKeyReader reader(keys);
+		auto index = protocache::PerfectHashObject::BuildWithOrder(reader, order);
+		ASSERT_FALSE(!index);
+		ASSERT_EQ(order.size(), size);
+		protocache::PerfectHash view(index.Data().data(), index.Data().size());
+		for (uint32_t slot = 0; slot < size; ++slot) {
+			ASSERT_LT(order[slot], size);
+			const auto& key = keys[order[slot]];
+			ASSERT_EQ(view.Locate(reinterpret_cast<const uint8_t*>(key.data()), key.size()), slot);
+		}
+	}
+}
