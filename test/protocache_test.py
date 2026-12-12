@@ -256,6 +256,45 @@ class ProtoCachePythonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pc._protocache.compile_schema((("i32", test_pc.Main._field_i32, pc.I32),))
 
+    def test_schema_field_ids(self):
+        def field(name, field_id):
+            return (name, field_id, False, pc.NONE, pc.I32, None)
+
+        class Last(pc.Message):
+            _schema = (field("value", 6386),)
+
+        self.assertEqual(Last.Deserialize(Last(value=7).Serialize()).value, 7)
+        for field_id in (-1, 6387, 1 << 32, 1 << 80):
+            with self.subTest(field_id=field_id), self.assertRaises((ValueError, OverflowError)):
+                pc._protocache.compile_schema((field("value", field_id),))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            pc._protocache.compile_schema((field("one", 0), field("two", 0)))
+
+    def test_out_of_order_schema_writes_segments_by_field_id(self):
+        class Reversed(pc.Message):
+            _schema = (("data", 7, False, pc.NONE, pc.BYTES, None),
+                       ("str", 6, False, pc.NONE, pc.STRING, None))
+
+        values = dict(str="s" * 80, data=b"d" * 80)
+        raw = Reversed(**values).Serialize()
+        self.assertEqual(raw, test_pc.Main(**values).Serialize())
+        loaded = Reversed.Deserialize(raw)
+        self.assertEqual((loaded.data, loaded.str), (values["data"], values["str"]))
+        self.assertTrue(loaded.HasField(7))
+
+    def test_nested_message_uses_subclass_schema(self):
+        class Child(test_pc.Small):
+            _schema = (("value", 0, False, pc.NONE, pc.I32, None),)
+
+        class Parent(pc.Message):
+            _schema = (("child", 0, False, pc.NONE, pc.MESSAGE, Child),)
+
+        test_pc.Small._get_internal_schema()
+        raw = Parent(child=Child(value=7)).Serialize()
+        self.assertEqual(Parent.Deserialize(raw).child.value, 7)
+        Child._internal_schema = None
+        self.assertEqual(Parent.Deserialize(raw).child.value, 7)
+
     def test_c_api_requires_compiled_schema(self):
         obj = test_pc.Main(i32=1)
         data = obj.Serialize()

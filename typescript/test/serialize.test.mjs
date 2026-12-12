@@ -148,6 +148,28 @@ test("canonicalizes defaults to absent fields", () => {
   assert.equal(root.index.size, 0);
 });
 
+test("writes out-of-line fields by id regardless of schema declaration order", () => {
+  class Reversed extends pc.Message {
+    data = new Uint8Array(80).fill(100);
+    str = "s".repeat(80);
+  }
+  Reversed.schema = pc.messageSchemaV1([
+    ["data", 7, false, pc.Kind.None, pc.Kind.Bytes],
+    ["str", 6, false, pc.Kind.None, pc.Kind.String],
+  ]);
+
+  const source = new Reversed();
+  const bytes = source.serialize();
+  assert.deepEqual(bytes, new Main({ str: source.str, data: source.data }).serialize());
+  const loaded = Reversed.deserialize(bytes);
+  assert.equal(loaded.str, source.str);
+  assert.deepEqual(loaded.data, source.data);
+  source.data = new Uint8Array();
+  const partial = Reversed.deserialize(source.serialize());
+  assert.equal(partial.hasField("data"), false);
+  assert.equal(partial.hasField("str"), true);
+});
+
 test("writes section width tables and offsets as two uint32 words", () => {
   class Sectioned extends pc.Message {
     f0 = 0;

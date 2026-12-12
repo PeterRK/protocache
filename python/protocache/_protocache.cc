@@ -1,6 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -139,7 +140,8 @@ struct CompiledType {
 			: repeated(other.repeated),
 			  key_kind(other.key_kind),
 			  value_kind(other.value_kind),
-			  value_type(other.value_type) {
+			  value_type(other.value_type),
+			  schema_name(std::move(other.schema_name)) {
 		other.value_type = nullptr;
 	}
 	CompiledType& operator=(CompiledType&& other) noexcept {
@@ -149,6 +151,7 @@ struct CompiledType {
 			key_kind = other.key_kind;
 			value_kind = other.value_kind;
 			value_type = other.value_type;
+			schema_name = std::move(other.schema_name);
 			other.value_type = nullptr;
 		}
 		return *this;
@@ -167,6 +170,7 @@ struct CompiledType {
 	int key_kind = 0;
 	int value_kind = 0;
 	PyObject* value_type = nullptr;
+	PyObjectPtr schema_name;
 };
 
 struct SchemaField {
@@ -206,7 +210,10 @@ struct SchemaField {
 
 struct Schema {
 	std::vector<SchemaField> fields;
-	unsigned max_id = 0;
+	std::vector<const SchemaField*> write_order;
+	unsigned field_count = 1;
+	PyObjectPtr new_name;
+	PyObjectPtr present_name;
 };
 
 using Storage = std::shared_ptr<ViewBuffer>;
@@ -910,36 +917,28 @@ static PyObject* CompileSchemaObject(PyObject* schema_obj);
 static PyObject* CompileContainerSchemaSpecObject(PyObject* schema_obj);
 static bool IsScalarKind(int kind);
 
-static PyObject* GetOwnClassAttr(PyObject* cls, const char* name) {
-	if (!PyType_Check(cls)) {
-		Py_RETURN_NONE;
-	}
+static PyObject* GetInternalSchemaObject(const CompiledType& type) {
+	// Look only in this class's dict. Subclasses may have their own schema.
+	auto* cls = type.value_type;
 	auto* dict = reinterpret_cast<PyTypeObject*>(cls)->tp_dict;
-	if (dict == nullptr) {
-		Py_RETURN_NONE;
-	}
-	PyObject* value = PyDict_GetItemString(dict, name);
-	if (value == nullptr) {
-		Py_RETURN_NONE;
-	}
-	Py_INCREF(value);
-	return value;
-}
-
-static PyObject* GetCachedInternalSchemaObject(PyObject* cls, PyTypeObject* expected_type,
-											   const char* invalid_message) {
-	PyObjectPtr cached(GetOwnClassAttr(cls, "_internal_schema"));
-	if (!cached) {
+	auto* cached = dict ? PyDict_GetItemWithError(dict, type.schema_name.get()) : nullptr;
+	if (!cached && PyErr_Occurred()) {
 		return nullptr;
 	}
-	if (cached.get() != Py_None) {
-		if (!PyObject_TypeCheck(cached.get(), expected_type)) {
-			PyErr_SetString(PyExc_TypeError, invalid_message);
-			return nullptr;
-		}
-		return cached.release();
+	PyObjectPtr schema(cached && cached != Py_None
+			? Py_NewRef(cached)
+			: PyObject_CallMethod(cls, "_get_internal_schema", nullptr));
+	if (!schema) {
+		return nullptr;
 	}
-	return cached.release();
+	const bool message = type.value_kind == KIND_MESSAGE;
+	if (!PyObject_TypeCheck(schema.get(), message ? &SchemaType : &CompiledTypeType)) {
+		PyErr_SetString(PyExc_TypeError, message
+				? "ProtoCache message _internal_schema must be a ProtoCache Schema"
+				: "ProtoCache container _internal_schema must be a compiled ProtoCache type");
+		return nullptr;
+	}
+	return schema.release();
 }
 
 static PyObject* RuntimeClass(const char* name) {
@@ -1012,24 +1011,6 @@ static PyObject* DefaultValue(const CompiledType& type) {
 	}
 }
 
-static PyObject* GetMessageSchemaObject(PyObject* cls) {
-	PyObjectPtr cached(GetCachedInternalSchemaObject(
-			cls, &SchemaType, "ProtoCache message _internal_schema must be a ProtoCache Schema"));
-	if (!cached || cached.get() != Py_None) {
-		return cached.release();
-	}
-	PyObject* schema = PyObject_CallMethod(cls, "_get_internal_schema", nullptr);
-	if (schema == nullptr) {
-		return nullptr;
-	}
-	if (!PyObject_TypeCheck(schema, &SchemaType)) {
-		Py_DECREF(schema);
-		PyErr_SetString(PyExc_TypeError, "ProtoCache message _internal_schema must be a ProtoCache Schema");
-		return nullptr;
-	}
-	return schema;
-}
-
 static bool IsCompiledArrayType(const CompiledType& type) {
 	return type.repeated && type.key_kind == KIND_NONE;
 }
@@ -1038,26 +1019,8 @@ static bool IsCompiledMapType(const CompiledType& type) {
 	return type.repeated && type.key_kind != KIND_NONE;
 }
 
-static PyObject* GetContainerSchemaObject(PyObject* cls) {
-	PyObjectPtr cached(GetCachedInternalSchemaObject(
-			cls, &CompiledTypeType, "ProtoCache container _internal_schema must be a compiled ProtoCache type"));
-	if (!cached || cached.get() != Py_None) {
-		return cached.release();
-	}
-	PyObject* schema = PyObject_CallMethod(cls, "_get_internal_schema", nullptr);
-	if (schema == nullptr) {
-		return nullptr;
-	}
-	if (!PyObject_TypeCheck(schema, &CompiledTypeType)) {
-		Py_DECREF(schema);
-		PyErr_SetString(PyExc_TypeError, "ProtoCache container _internal_schema must be a compiled ProtoCache type");
-		return nullptr;
-	}
-	return schema;
-}
-
 static PyObject* NestedContainerTypeObject(const CompiledType& type, int kind) {
-	PyObjectPtr nested_obj(GetContainerSchemaObject(type.value_type));
+	PyObjectPtr nested_obj(GetInternalSchemaObject(type));
 	if (!nested_obj) {
 		return nullptr;
 	}
@@ -1209,7 +1172,7 @@ static PyObject* MaterializeValue(const protocache::Field& field, const Compiled
 				PyErr_SetString(PyExc_ValueError, "invalid nested ProtoCache message");
 				return nullptr;
 			}
-			PyObject* raw_schema = GetMessageSchemaObject(type.value_type);
+			PyObject* raw_schema = GetInternalSchemaObject(type);
 			if (raw_schema == nullptr) {
 				return nullptr;
 			}
@@ -1249,7 +1212,7 @@ static PyObject* MaterializeMessage(PyObject* cls, const Storage& storage,
 		PyErr_SetString(PyExc_ValueError, "invalid ProtoCache message");
 		return nullptr;
 	}
-	PyObjectPtr obj(PyObject_CallMethod(cls, "__new__", "O", cls));
+	PyObjectPtr obj(PyObject_CallMethodObjArgs(cls, schema.new_name.get(), cls, nullptr));
 	if (!obj) {
 		return nullptr;
 	}
@@ -1257,7 +1220,7 @@ static PyObject* MaterializeMessage(PyObject* cls, const Storage& storage,
 	if (!present) {
 		return nullptr;
 	}
-	if (PyObject_SetAttrString(obj.get(), "_present", present.get()) < 0) {
+	if (PyObject_SetAttr(obj.get(), schema.present_name.get(), present.get()) < 0) {
 		return nullptr;
 	}
 	for (const auto& field : schema.fields) {
@@ -1405,8 +1368,15 @@ static bool CompileTypeParts(bool repeated, int key_kind, int value_kind,
 	out->repeated = repeated;
 	out->key_kind = key_kind;
 	out->value_kind = value_kind;
+	if (!CheckValueType(value_kind, value_type)) {
+		return false;
+	}
 	out->SetValueType(value_type);
-	return CheckValueType(out->value_kind, out->value_type);
+	if (value_type != Py_None) {
+		out->schema_name.reset(PyUnicode_InternFromString("_internal_schema"));
+		return bool(out->schema_name);
+	}
+	return true;
 }
 
 static bool ParseContainerSchemaSpec(PyObject* spec, CompiledType* out) {
@@ -1441,15 +1411,22 @@ static bool CheckSchemaField(PyObject* item) {
 	return true;
 }
 
+constexpr unsigned kMaxFields = 12 + 25 * 255;
+
 static bool ParseSchemaField(PyObject* item, SchemaField* field) {
 	if (!CheckSchemaField(item)) {
 		return false;
 	}
 	field->SetName(PyTuple_GET_ITEM(item, 0));
-	field->id = static_cast<unsigned>(PyLong_AsUnsignedLong(PyTuple_GET_ITEM(item, 1)));
+	auto id = PyLong_AsUnsignedLong(PyTuple_GET_ITEM(item, 1));
 	if (PyErr_Occurred()) {
 		return false;
 	}
+	if (id >= kMaxFields) {
+		PyErr_SetString(PyExc_ValueError, "ProtoCache field id must be in [0, 6386]");
+		return false;
+	}
+	field->id = static_cast<unsigned>(id);
 	auto* repeated = PyTuple_GET_ITEM(item, 2);
 	if (repeated != Py_True && repeated != Py_False) {
 		PyErr_SetString(PyExc_TypeError, "ProtoCache schema repeated must be bool");
@@ -1517,6 +1494,10 @@ static PyObject* CompileSchemaObject(PyObject* schema_obj) {
 		return nullptr;
 	}
 	auto n = PyTuple_GET_SIZE(schema_obj);
+	if (n > kMaxFields) {
+		PyErr_SetString(PyExc_ValueError, "too many ProtoCache fields");
+		return nullptr;
+	}
 
 	auto* out = PyObject_GC_New(PySchema, &SchemaType);
 	if (out == nullptr) {
@@ -1525,31 +1506,40 @@ static PyObject* CompileSchemaObject(PyObject* schema_obj) {
 	new (&out->schema) Schema();
 	PyObject_GC_Track(out);
 	PyObjectPtr keeper(reinterpret_cast<PyObject*>(out));
+	auto& schema = out->schema;
+	schema.new_name.reset(PyUnicode_InternFromString("__new__"));
+	if (!schema.new_name) return nullptr;
+	schema.present_name.reset(PyUnicode_InternFromString("_present"));
+	if (!schema.present_name) return nullptr;
 	try {
-		out->schema.fields.reserve(static_cast<size_t>(n));
+		schema.fields.resize(n);
+		schema.write_order.reserve(n);
 	} catch (const std::bad_alloc&) {
 		PyErr_NoMemory();
 		return nullptr;
 	}
 
 	for (Py_ssize_t i = 0; i < n; i++) {
-		SchemaField field;
+		auto& field = schema.fields[i];
 		if (!ParseSchemaField(PyTuple_GET_ITEM(schema_obj, i), &field)) {
 			return nullptr;
 		}
-		if (field.id > out->schema.max_id) {
-			out->schema.max_id = field.id;
-		}
-		try {
-			out->schema.fields.emplace_back(std::move(field));
-		} catch (const std::bad_alloc&) {
-			PyErr_NoMemory();
+		schema.write_order.push_back(&field);
+	}
+	// EX detects the end of a message from its highest out-of-line field.
+	// Write backwards by id while preserving declaration order for reads.
+	auto& order = schema.write_order;
+	std::sort(order.begin(), order.end(), [](const auto* a, const auto* b) {
+		return a->id > b->id;
+	});
+	for (size_t i = 1; i < order.size(); ++i) {
+		if (order[i - 1]->id == order[i]->id) {
+			PyErr_SetString(PyExc_ValueError, "duplicate ProtoCache field id");
 			return nullptr;
 		}
 	}
-	if (out->schema.max_id > 12 + 25 * 255) {
-		PyErr_SetString(PyExc_ValueError, "too many ProtoCache fields");
-		return nullptr;
+	if (!order.empty()) {
+		schema.field_count = order.front()->id + 1;
 	}
 	return keeper.release();
 }
@@ -1584,14 +1574,14 @@ static PyObject* MessageInstanceDict(PyObject* obj) {
 static bool SerializeMessageObject(PyObject* obj, const Schema& schema, protocache::Buffer& buf, protocache::Unit& unit) {
 	ScopedRecursion recursion;
 	if (!recursion) return false;
-	std::vector<protocache::Unit> fields(schema.max_id + 1);
+	std::vector<protocache::Unit> fields(schema.field_count);
 	PyObject* dict = MessageInstanceDict(obj);
 	if (dict == nullptr) {
 		return false;
 	}
 	auto last = buf.Size();
-	for (auto it = schema.fields.rbegin(); it != schema.fields.rend(); ++it) {
-		const auto& field = *it;
+	for (const auto* entry : schema.write_order) {
+		const auto& field = *entry;
 		PyObject* value = PyDict_GetItemWithError(dict, field.name);
 		if (value == nullptr) {
 			if (PyErr_Occurred()) {
@@ -1945,7 +1935,7 @@ static bool SerializeValue(PyObject* value, const CompiledType& type,
 				PyErr_SetString(PyExc_TypeError, "message field must match schema type exactly");
 				return false;
 			}
-			PyObject* raw_schema = GetMessageSchemaObject(type.value_type);
+			PyObject* raw_schema = GetInternalSchemaObject(type);
 			if (raw_schema == nullptr) {
 				return false;
 			}

@@ -594,10 +594,9 @@ function compileMessageWriter(type: MessageConstructor<Message>): ArenaWriter {
           );
     return { name, id, repeated, keyKind, valueKind, write };
   });
-  const fieldCapacity = fields.reduce(
-    (maximum, field) => Math.max(maximum, field.id + 1),
-    1,
-  );
+  // WASM writes in reverse. C++ EX locates the end via the highest out-of-line field.
+  fields.sort((a, b) => a.id - b.id);
+  const fieldCapacity = (fields[fields.length - 1]?.id ?? 0) + 1;
   const write: ArenaWriter = (arena, value, context, depth) => {
     if (typeof value !== "object" || value === null) {
       throw new TypeError("ProtoCache message field must be an object");
