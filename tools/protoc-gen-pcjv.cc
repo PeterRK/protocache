@@ -53,8 +53,8 @@ static bool CollectAlias(const std::string& ns, const std::string& java_ns, cons
 	}
 	// alias
 	auto& field = proto.field(0);
-	if (!IsRepeated(field)) {
-		std::cerr << "illegal alias: " << fullname << std::endl;
+	if (!IsRepeated(field) || field.number() != 1) {
+		std::cerr << "container alias must be repeated and numbered 1: " << fullname << "." << field.name() << std::endl;
 		return false;
 	}
 	AliasUnit unit;

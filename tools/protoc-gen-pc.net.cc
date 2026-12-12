@@ -45,9 +45,13 @@ static bool CollectAlias(const std::string& ns, const std::string& cs_ns, const 
 	}
 	// alias
 	auto& field = proto.field(0);
-	if (!IsRepeated(field)) {
-		std::cerr << "illegal alias: " << fullname << std::endl;
+	if (!IsRepeated(field) || field.number() != 1) {
+		std::cerr << "container alias must be repeated and numbered 1: " << fullname << std::endl;
 		return false;
+	}
+	// A deprecated alias field leaves an ordinary message with no active fields.
+	if (field.options().deprecated()) {
+		return true;
 	}
 	AliasUnit unit;
 	unit.value_type = field.type();
@@ -173,13 +177,9 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 
 	oss << "public class " << proto.name() << " : global::";
 
-	if (IsAlias(proto, true)) {
-		auto it = g_alias_book.find(fullname);
-		if (it == g_alias_book.end()) {
-			std::cerr << "alias lost: " << fullname << std::endl;
-			return {};
-		}
-		auto cs_type = CalcAliasName(it->second);
+	auto alias = g_alias_book.find(fullname);
+	if (alias != g_alias_book.end()) {
+		auto cs_type = CalcAliasName(alias->second);
 		if (cs_type.empty()) {
 			return {};
 		}
@@ -211,7 +211,7 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 	}
 
 	auto fields = FieldsInOrder(proto);
-	if (IsAlias(proto, true)) {
+	if (alias != g_alias_book.end()) {
 		oss << "}\n\n";
 		return oss.str();
 	}
