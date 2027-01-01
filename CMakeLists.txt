@@ -3,7 +3,7 @@
 # license that can be found in the LICENSE file.
 
 cmake_minimum_required(VERSION 3.13)
-project(ProtoCache VERSION 1.2.5 LANGUAGES CXX)
+project(ProtoCache VERSION 1.3.0 LANGUAGES CXX)
 
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
