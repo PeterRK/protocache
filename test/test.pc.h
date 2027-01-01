@@ -35,9 +35,9 @@ public:
 		auto view = protocache::Message::Detect(ptr, end);
 		if (!view) return {};
 		protocache::Message core(ptr, end);
-		protocache::Slice<uint32_t> t;
-		t = protocache::DetectField<protocache::Slice<char>>(core, _::str, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
+		if (core.HasFieldsAfter(4)) return {};
+		if (auto field = core.GetField(_::str, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::Slice<char>>(ptr, field, end);
 		return view;
 	}
 
@@ -113,41 +113,41 @@ public:
 		auto view = protocache::Message::Detect(ptr, end);
 		if (!view) return {};
 		protocache::Message core(ptr, end);
-		protocache::Slice<uint32_t> t;
-		t = protocache::DetectField<protocache::ArrayT<protocache::EnumValue>>(core, _::modev, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<::test::ArrMap::ALIAS>(core, _::arrays, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<::test::ArrMap::ALIAS>>(core, _::vector, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<::test::Vec2D::ALIAS>(core, _::matrix, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::MapT<int32_t,const ::test::Small*>>(core, _::objects, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::MapT<protocache::Slice<char>,int32_t>>(core, _::index, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<const ::test::Small*>>(core, _::objectv, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<bool>>(core, _::flags, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<double>>(core, _::f64v, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<float>>(core, _::f32v, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<protocache::Slice<uint8_t>>>(core, _::datav, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<protocache::Slice<char>>>(core, _::strv, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<uint64_t>>(core, _::u64v, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::ArrayT<int32_t>>(core, _::i32v, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<const ::test::Small*>(core, _::object, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::Slice<uint8_t>>(core, _::data, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::Slice<char>>(core, _::str, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
+		if (core.HasFieldsAfter(32)) return {};
+		if (auto field = core.GetField(_::modev, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<protocache::EnumValue>>(ptr, field, end);
+		if (auto field = core.GetField(_::arrays, end); field.IsObjectOffset())
+			return protocache::DetectTail<::test::ArrMap::ALIAS>(ptr, field, end);
+		if (auto field = core.GetField(_::vector, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<::test::ArrMap::ALIAS>>(ptr, field, end);
+		if (auto field = core.GetField(_::matrix, end); field.IsObjectOffset())
+			return protocache::DetectTail<::test::Vec2D::ALIAS>(ptr, field, end);
+		if (auto field = core.GetField(_::objects, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::MapT<int32_t,const ::test::Small*>>(ptr, field, end);
+		if (auto field = core.GetField(_::index, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::MapT<protocache::Slice<char>,int32_t>>(ptr, field, end);
+		if (auto field = core.GetField(_::objectv, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<const ::test::Small*>>(ptr, field, end);
+		if (auto field = core.GetField(_::flags, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<bool>>(ptr, field, end);
+		if (auto field = core.GetField(_::f64v, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<double>>(ptr, field, end);
+		if (auto field = core.GetField(_::f32v, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<float>>(ptr, field, end);
+		if (auto field = core.GetField(_::datav, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<protocache::Slice<uint8_t>>>(ptr, field, end);
+		if (auto field = core.GetField(_::strv, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<protocache::Slice<char>>>(ptr, field, end);
+		if (auto field = core.GetField(_::u64v, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<uint64_t>>(ptr, field, end);
+		if (auto field = core.GetField(_::i32v, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::ArrayT<int32_t>>(ptr, field, end);
+		if (auto field = core.GetField(_::object, end); field.IsObjectOffset())
+			return protocache::DetectTail<const ::test::Small*>(ptr, field, end);
+		if (auto field = core.GetField(_::data, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::Slice<uint8_t>>(ptr, field, end);
+		if (auto field = core.GetField(_::str, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::Slice<char>>(ptr, field, end);
 		return view;
 	}
 
@@ -262,9 +262,9 @@ public:
 		auto view = protocache::Message::Detect(ptr, end);
 		if (!view) return {};
 		protocache::Message core(ptr, end);
-		protocache::Slice<uint32_t> t;
-		t = protocache::DetectField<const ::test::CyclicB*>(core, _::cyclic, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
+		if (core.HasFieldsAfter(2)) return {};
+		if (auto field = core.GetField(_::cyclic, end); field.IsObjectOffset())
+			return protocache::DetectTail<const ::test::CyclicB*>(ptr, field, end);
 		return view;
 	}
 
@@ -292,9 +292,9 @@ public:
 		auto view = protocache::Message::Detect(ptr, end);
 		if (!view) return {};
 		protocache::Message core(ptr, end);
-		protocache::Slice<uint32_t> t;
-		t = protocache::DetectField<const ::test::CyclicA*>(core, _::cyclic, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
+		if (core.HasFieldsAfter(2)) return {};
+		if (auto field = core.GetField(_::cyclic, end); field.IsObjectOffset())
+			return protocache::DetectTail<const ::test::CyclicA*>(ptr, field, end);
 		return view;
 	}
 
@@ -324,7 +324,7 @@ struct Deprecated final {
 			auto view = protocache::Message::Detect(ptr, end);
 			if (!view) return {};
 			protocache::Message core(ptr, end);
-			protocache::Slice<uint32_t> t;
+			if (core.HasFieldsAfter(1)) return {};
 			return view;
 		}
 

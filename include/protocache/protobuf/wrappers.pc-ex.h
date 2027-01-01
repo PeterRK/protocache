@@ -36,7 +36,8 @@ struct DoubleValue final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -69,7 +70,8 @@ struct FloatValue final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -102,7 +104,8 @@ struct Int64Value final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -135,7 +138,8 @@ struct UInt64Value final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -168,7 +172,8 @@ struct Int32Value final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -201,7 +206,8 @@ struct UInt32Value final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -234,7 +240,8 @@ struct BoolValue final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -267,7 +274,8 @@ struct StringValue final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();
@@ -300,7 +308,8 @@ struct BytesValue final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,1> parts;
 		auto last = buf.Size();

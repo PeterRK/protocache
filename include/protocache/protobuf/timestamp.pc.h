@@ -25,7 +25,7 @@ public:
 		auto view = protocache::Message::Detect(ptr, end);
 		if (!view) return {};
 		protocache::Message core(ptr, end);
-		protocache::Slice<uint32_t> t;
+		if (core.HasFieldsAfter(2)) return {};
 		return view;
 	}
 

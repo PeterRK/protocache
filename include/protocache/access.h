@@ -98,6 +98,11 @@ public:
 		return {ptr_, width_};
 	}
 
+	// Only meaningful for object slots. Scalars may have the same low bits.
+	bool IsObjectOffset() const noexcept {
+		return ptr_ != nullptr && (*ptr_ & 3U) == 3U;
+	}
+
 	const uint32_t* GetObject(const uint32_t* end=nullptr) const noexcept {
 		if (end != nullptr && ptr_ >= end) {
 			return {};
@@ -106,7 +111,7 @@ public:
 			return nullptr;
 		}
 		auto ptr = ptr_;
-		if ((*ptr & 3) == 3) {
+		if (IsObjectOffset()) {
 			ptr += *ptr >> 2U;
 		}
 		if (end != nullptr && ptr >= end) {
@@ -184,6 +189,28 @@ public:
 			return {};
 		}
 		return {ptr, static_cast<size_t>(tail-ptr)};
+	}
+
+	// max_number is the highest 1-based field number known to the reader.
+	bool HasFieldsAfter(unsigned max_number) const noexcept {
+		unsigned sections = *ptr_ & 0xff;
+		if (max_number <= 12) {
+			auto widths = *ptr_ >> 8U;
+			return sections != 0 || (widths >> (2*max_number)) != 0;
+		}
+
+		// Field 13 starts the first extended section. Each section holds 25 fields.
+		unsigned index = max_number - 13;
+		unsigned section = index / 25 + 1;
+		if (sections != section) {
+			return sections > section;
+		}
+
+		uint64_t widths;
+		memcpy(&widths, ptr_ + 1 + 2*(section-1), sizeof(widths));
+		widths &= (1ULL << 50U) - 1;  // exclude the section offset
+		unsigned known = index % 25 + 1;
+		return (widths >> (2*known)) != 0;
 	}
 
 	bool HasField(unsigned id, const uint32_t* end=nullptr) const noexcept {
@@ -638,6 +665,15 @@ struct FieldT<Slice<bool>> final : public StringField<bool> {
 	explicit FieldT(const Field& field) : StringField<bool>(field) {}
 };
 
+// The last out-of-line child determines the end of the entire subtree.
+// If its size is unknown, no earlier child can supply the missing boundary.
+template <typename T>
+static inline Slice<uint32_t> DetectTail(const uint32_t* ptr, Field field, const uint32_t* end) {
+	auto tail = FieldT<T>(field).Detect(end);
+	if (!tail) return {};
+	return {ptr, static_cast<size_t>(tail.end() - ptr)};
+}
+
 template <typename T>
 class ArrayT final {
 public:
@@ -654,10 +690,9 @@ public:
 		static_assert(std::is_pointer_v<T> || !std::is_scalar_v<T>);
 		Array core(ptr);
 		for (auto it = core.end(); it != core.begin();) {
-			FieldT<T> field(*--it);
-			auto t = field.Detect(end);
-			if (t.end() > view.end()) {
-				return {view.data(), static_cast<size_t>(t.end()-view.data())};
+			auto field = *--it;
+			if (field.IsObjectOffset()) {
+				return DetectTail<T>(ptr, field, end);
 			}
 		}
 		return view;
@@ -822,17 +857,14 @@ public:
 		Map core(ptr);
 		for (auto it = core.end(); it != core.begin();) {
 			Pair pair(*--it);
-			Slice<uint32_t> t;
 			if constexpr (std::is_pointer_v<V> || !std::is_scalar_v<V>) {
-				t = FieldT<V>(pair.Value()).Detect(end);
-				if (t.end() > view.end()) {
-					return {view.data(), static_cast<size_t>(t.end()-view.data())};
+				if (pair.Value().IsObjectOffset()) {
+					return DetectTail<V>(ptr, pair.Value(), end);
 				}
 			}
 			if constexpr (!std::is_scalar_v<K>) {
-				t = FieldT<K>(pair.Key()).Detect(end);
-				if (t.end() > view.end()) {
-					return {view.data(), static_cast<size_t>(t.end()-view.data())};
+				if (pair.Key().IsObjectOffset()) {
+					return DetectTail<K>(ptr, pair.Key(), end);
 				}
 			}
 		}

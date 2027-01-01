@@ -10,6 +10,7 @@
 #include <google/protobuf/message.h>
 #include <google/protobuf/dynamic_message.h>
 #include <google/protobuf/descriptor.pb.h>
+#include <google/protobuf/util/json_util.h>
 #include "protocache/extension/reflection.h"
 #include "protocache/extension/utils.h"
 #include "test.pc.h"
@@ -688,6 +689,74 @@ TEST(PtotoCacheEX, Serialize) {
 	ASSERT_EQ(vec5.size(), 2);
 	ASSERT_EQ(vec5[0], 91.0f);
 	ASSERT_EQ(vec5[1], 92.0f);
+}
+
+TEST(PtotoCacheEX, UnknownFields) {
+	// Add a string in the first and extended sections, keeping EX on the old schema.
+	google::protobuf::FileDescriptorProto file;
+	ASSERT_TRUE(protocache::ParseProtoFile("test.proto", &file));
+	for (auto& type : *file.mutable_message_type()) {
+		if (type.name() != "Small" && type.name() != "Main") continue;
+		auto* note = type.add_field();
+		note->set_name("note");
+		note->set_number(type.name() == "Small" ? 6 : 33);
+		note->set_type(google::protobuf::FieldDescriptorProto::TYPE_STRING);
+	}
+	google::protobuf::DescriptorPool pool;
+	ASSERT_NE(pool.BuildFile(file), nullptr);
+	auto* descriptor = pool.FindMessageTypeByName("test.Main");
+	ASSERT_NE(descriptor, nullptr);
+	google::protobuf::DynamicMessageFactory factory(&pool);
+	std::unique_ptr<google::protobuf::Message> input(factory.GetPrototype(descriptor)->New());
+
+	auto get_child = [](const test::Main& root, const uint32_t* end) {
+		if (root.objectv(end).Size()) return root.objectv(end).At(0, end);
+		if (root.objects(end).Size()) return (*root.objects(end).begin()).Value(end);
+		return root.object(end);
+	};
+	for (auto json : {
+		R"({"object":{"i32":11,"note":"original child note"}})",
+		R"({"objectv":[{"i32":12,"note":"original child note"}]})",
+		R"({"objects":{"7":{"i32":13,"note":"original child note"}}})",
+		R"({"object":{"i32":14,"flag":true,"note":"original child note"},"strv":["another field entirely"]})",
+		R"({"object":{"note":"only unknown fields"}})",
+		R"({"object":{"i32":15},"note":"unknown root field"})",
+	}) {
+		SCOPED_TRACE(json);
+		input->Clear();
+		ASSERT_TRUE(google::protobuf::util::JsonStringToMessage(json, input.get()).ok());
+		protocache::Buffer source;
+		ASSERT_TRUE(protocache::Serialize(*input, &source));
+		auto raw = source.View();
+		auto* original = protocache::Message(raw).Cast<test::Main>();
+		auto* before = get_child(*original, raw.end());
+		ASSERT_TRUE(before->HasField(5, raw.end()) || original->HasField(32, raw.end()));
+		ex::test::Main root(raw);
+		for (bool update : {false, true}) {
+			SCOPED_TRACE(update);
+			if (update) root.i32(raw.end()) = 42;
+			protocache::Buffer result;
+			ASSERT_TRUE(root.Serialize(&result, raw.end()));
+			auto view = result.View();
+			auto* out = protocache::Message(view).Cast<test::Main>();
+			auto end = view.end();
+			EXPECT_EQ(out->i32(end), update ? 42 : 0);
+			EXPECT_FALSE(out->HasField(32, end));
+			if (!before->i32(raw.end())) {
+				EXPECT_FALSE(out->HasField(test::Main::_::object, end));
+				continue;
+			}
+			auto* child = get_child(*out, end);
+			ASSERT_FALSE(!*child);
+			EXPECT_EQ(child->i32(end), before->i32(raw.end()));
+			// A complete copy may preserve note. Rebuilding may drop it, never leave a stale offset.
+			if (child->HasField(5, end)) {
+				auto note = protocache::GetField<protocache::Slice<char>>(
+					protocache::Message::Cast(child), 5, end);
+				EXPECT_EQ(note, std::string("original child note"));
+			}
+		}
+	}
 }
 
 TEST(PtotoCacheEX, Alias) {

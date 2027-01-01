@@ -401,6 +401,22 @@ private:
 		return true;
 	}
 
+	template <typename T>
+	bool CopyOrRebuild(unsigned id, const uint32_t* end, Buffer& buf, Unit& unit) const {
+		FieldT<typename Unwrapper<T>::Type> field(Message::GetField(id, end));
+		if (!field) {
+			return MarkNil(unit);
+		}
+
+		auto view = field.Detect(end);
+		if (!view.empty()) {
+			return Copy(view, buf, unit, true);
+		}
+
+		// The field exists, but its full extent is unknown. Rebuild from known fields.
+		return field.Get(end).Serialize(buf, unit, end) && Fold(buf, unit);
+	}
+
 public:
 	MessageEX() = default;
 	MessageEX(const uint32_t* ptr, const uint32_t* end) : Message(ptr, end) {}
@@ -441,20 +457,17 @@ public:
 			}
 			return ::protocache::Serialize(field, buf, unit);	// scalar is always folded
 		} else {
-			if (!_accessed.test(id)) {
-				Copy(DetectField<typename Unwrapper<T>::Type>(*this, id, end), buf, unit, true);
-			} else if (!::protocache::Serialize(field, end, buf, unit)) {
-				return false;
-			}
+			bool ok = _accessed.test(id)
+				? ::protocache::Serialize(field, end, buf, unit)
+				: CopyOrRebuild<T>(id, end, buf, unit);
+			if (!ok) return false;
 		}
+		// Dropping unknown fields can leave just the empty message header.
 		if (unit.size() == 1) {
 			if (unit.len == 0) {
-				unit.seg.len = 0;
 				buf.Shrink(1);
-			} else {
-				unit.len = 0;
 			}
-			return true;
+			return MarkNil(unit);
 		}
 		return Fold(buf, unit);
 	}
@@ -462,7 +475,7 @@ public:
 	template <typename T>
 	bool SerializeField(unsigned id, const uint32_t* end, const ArrayEX<T>& field, Buffer& buf, Unit& unit) const {
 		if (!_accessed.test(id)) {
-			return Copy(DetectField<ArrayT<typename Unwrapper<T>::Type>>(*this, id, end), buf, unit, true);
+			return CopyOrRebuild<ArrayEX<T>>(id, end, buf, unit);
 		} else if (field.empty()) {
 			return MarkNil(unit);
 		}
@@ -472,7 +485,7 @@ public:
 	template <typename K, typename V>
 	bool SerializeField(unsigned id, const uint32_t* end, const MapEX<K,V>& field, Buffer& buf, Unit& unit) const {
 		if (!_accessed.test(id)) {
-			return Copy(DetectField<MapT<K,typename Unwrapper<V>::Type>>(*this, id, end), buf, unit, true);
+			return CopyOrRebuild<MapEX<K,V>>(id, end, buf, unit);
 		} else if (field.empty()) {
 			return MarkNil(unit);
 		}

@@ -269,13 +269,27 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 		return oss.str();
 	}
 
+	assert(!fields.empty());
+	const int max_number = fields.back()->number();
+	if (max_number > (12 + 25*255)) {
+		std::cerr << "too many fields in message " << proto.name() << std::endl;
+		return {};
+	}
+
 	oss << "\tbool operator!() const noexcept { return !protocache::Message::Cast(this); }\n"
 		<< "\tbool HasField(unsigned id, const uint32_t* end=nullptr) const noexcept { return protocache::Message::Cast(this).HasField(id,end); }\n\n"
 		<< "\tstatic protocache::Slice<uint32_t> Detect(const uint32_t* ptr, const uint32_t* end=nullptr) {\n"
 		<< "\t\tauto view = protocache::Message::Detect(ptr, end);\n"
 		<< "\t\tif (!view) return {};\n"
 		<< "\t\tprotocache::Message core(ptr, end);\n"
-		<< "\t\tprotocache::Slice<uint32_t> t;\n";
+		<< "\t\tif (core.HasFieldsAfter(" << max_number << ")";
+	// Appended fields are covered by the upper bound. Retired fields can be below it.
+	for (const auto& field : proto.field()) {
+		if (field.options().deprecated() && field.number() < max_number) {
+			oss << " || core.HasField(" << field.number()-1 << ")";
+		}
+	}
+	oss << ") return {};\n";
 
 	auto get_map_type = [](const ::google::protobuf::DescriptorProto* unit)->std::string{
 		auto& key_field = unit->field(0);
@@ -299,8 +313,8 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 	};
 
 	auto handle_detect = [&oss](const std::string& field_name, const char* out_type) {
-		oss << "\t\tt = protocache::DetectField<" << out_type << ">(core, _::" << field_name << ", end);\n"
-			<< "\t\tif (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};\n";
+		oss << "\t\tif (auto field = core.GetField(_::" << field_name << ", end); field.IsObjectOffset())\n"
+			<< "\t\t\treturn protocache::DetectTail<" << out_type << ">(ptr, field, end);\n";
 	};
 
 	for (int i = static_cast<int>(fields.size())-1; i >= 0; i--) {
@@ -381,13 +395,6 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 	}
 	oss << "\t\treturn view;\n"
 		<< "\t}\n\n";
-
-	assert(!fields.empty());
-	int max_id = fields.back()->number();
-	if (max_id > (12 + 25*255)) {
-		std::cerr << "too many fields in message " << proto.name() << std::endl;
-		return {};
-	}
 
 	auto handle_get = [&oss](bool repeated, const std::string& field_name, const char* out_type) {
 		std::string tmp;
@@ -643,7 +650,8 @@ static std::string GenMessageEX(const std::string& ns, const ::google::protobuf:
 		<< "\tbool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {\n"
 		<< "\t\tauto clean_head = __view__.CleanHead();\n"
 		<< "\t\tif (clean_head != nullptr) {\n"
-		<< "\t\t\treturn protocache::Copy(Detect(clean_head, end), buf, unit);\n"
+		<< "\t\t\tauto view = Detect(clean_head, end);\n"
+		<< "\t\t\tif (!view.empty()) return protocache::Copy(view, buf, unit);\n"
 		<< "\t\t}\n"
 		<< "\t\tstd::array<protocache::Unit," << max_id << "> parts;\n"
 		<< "\t\tauto last = buf.Size();\n";

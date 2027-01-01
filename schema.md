@@ -191,11 +191,19 @@ re-encoding through that older object normally drops those fields. Do not rely
 on the Protobuf pattern of preserving unknown wire data across an older-schema
 round trip.
 
+Field numbers are append-only within each message. Every new field must
+have a number greater than the highest field number in any previously
+published version of that message. Gaps below that maximum are permanent.
+An existing field may be deprecated, but its number must never be reactivated
+or reassigned.
+
+For example, if a message is published with fields 1 and 3, field 2 must
+remain unused. Deprecating field 3 still leaves 4 as the lowest number
+available for a new field.
+
 For compatible evolution:
 
-- never reuse a field number, including a number filtered by `deprecated`;
-- add fields with new numbers while staying within the field-number and density
-  limits;
+- stay within the field-number and density limits when adding fields;
 - treat renaming as binary-compatible but source/API-breaking;
 - keep the same scalar family, cardinality, and referenced container/message
   shape unless every producer and consumer is migrated together;

@@ -31,7 +31,8 @@ struct Small final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,4> parts;
 		auto last = buf.Size();
@@ -86,7 +87,8 @@ struct Main final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,32> parts;
 		auto last = buf.Size();
@@ -209,7 +211,8 @@ struct CyclicA final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,2> parts;
 		auto last = buf.Size();
@@ -245,7 +248,8 @@ struct CyclicB final {
 	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 		auto clean_head = __view__.CleanHead();
 		if (clean_head != nullptr) {
-			return protocache::Copy(Detect(clean_head, end), buf, unit);
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
 		}
 		std::array<protocache::Unit,2> parts;
 		auto last = buf.Size();
@@ -284,7 +288,8 @@ struct Deprecated final {
 		bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
 			auto clean_head = __view__.CleanHead();
 			if (clean_head != nullptr) {
-				return protocache::Copy(Detect(clean_head, end), buf, unit);
+				auto view = Detect(clean_head, end);
+				if (!view.empty()) return protocache::Copy(view, buf, unit);
 			}
 			std::array<protocache::Unit,1> parts;
 			auto last = buf.Size();

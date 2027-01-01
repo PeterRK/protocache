@@ -25,11 +25,11 @@ public:
 		auto view = protocache::Message::Detect(ptr, end);
 		if (!view) return {};
 		protocache::Message core(ptr, end);
-		protocache::Slice<uint32_t> t;
-		t = protocache::DetectField<protocache::Slice<uint8_t>>(core, _::value, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
-		t = protocache::DetectField<protocache::Slice<char>>(core, _::type_url, end);
-		if (t.end() > view.end()) return {view.data(), static_cast<size_t>(t.end()-view.data())};
+		if (core.HasFieldsAfter(2)) return {};
+		if (auto field = core.GetField(_::value, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::Slice<uint8_t>>(ptr, field, end);
+		if (auto field = core.GetField(_::type_url, end); field.IsObjectOffset())
+			return protocache::DetectTail<protocache::Slice<char>>(ptr, field, end);
 		return view;
 	}
 
