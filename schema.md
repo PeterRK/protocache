@@ -144,6 +144,10 @@ field must be repeated and numbered 1; a singular `_` field or another field
 number is invalid. In a message with any additional field, `_` remains reserved
 and is invalid as an ordinary field.
 
+The alias field defines the container type. Code generators reject
+`[deprecated = true]` on this field while the message is active. To retire
+the container, set `option deprecated = true;` on the alias message.
+
 Because the convention is structural, adding another field to an alias message
 changes it into a normal message and is not a compatible schema evolution.
 

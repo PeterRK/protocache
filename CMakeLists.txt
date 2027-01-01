@@ -126,7 +126,7 @@ if(WITH_TEST)
     target_link_libraries(protocache-test PRIVATE ProtoCache::protocache GTest::GTest)
     add_test(NAME protocache-test COMMAND protocache-test)
     set_tests_properties(protocache-test PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/test
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test
     )
 endif()
 
@@ -220,7 +220,7 @@ if(WITH_TEST AND WITH_TOOLS)
 endif()
 
 install(
-    DIRECTORY "${CMAKE_SOURCE_DIR}/include/protocache"
+    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/protocache"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 

@@ -20,6 +20,21 @@ static inline std::string Fullname(std::string_view ns, std::string_view name) {
 	return fullname;
 }
 
+template <typename T>
+static bool IsDeprecated(const T& proto) {
+	const auto& options = proto.options();
+	if (options.has_deprecated()) {
+		return options.deprecated();
+	}
+	// ParseProto leaves built-in options uninterpreted until protobuf resolves them.
+	for (const auto& one : options.uninterpreted_option()) {
+		if (one.name_size() == 1 && !one.name(0).is_extension() && one.name(0).name_part() == "deprecated") {
+			return one.identifier_value() == "true";
+		}
+	}
+	return false;
+}
+
 // collect custom options with simple name and string value
 static std::unordered_map<std::string, std::string> CollectTags(
 		const google::protobuf::RepeatedPtrField<google::protobuf::UninterpretedOption>& options) {
@@ -110,9 +125,6 @@ bool DescriptorPool::FixUnknownType(const std::string& fullname, Descriptor& des
 		if (field.value_type.front() == '.') {
 			return bind_type(field.value_type.substr(1), field);
 		}
-		if (bind_type(field.value_type, field)) {
-			return true;
-		}
 		auto name = Fullname(fullname, field.value_type);
 		if (bind_type(name, field)) {
 			return true;
@@ -130,7 +142,7 @@ bool DescriptorPool::FixUnknownType(const std::string& fullname, Descriptor& des
 			}
 			name.resize(pos);
 		}
-		return false;
+		return bind_type(field.value_type, field);
 	};
 
 	if (descriptor.IsAlias()) {
@@ -169,13 +181,13 @@ const Descriptor* DescriptorPool::Find(const std::string& fullname) noexcept {
 bool DescriptorPool::Register(const std::string& ns, const google::protobuf::DescriptorProto& proto) {
 	auto fullname = Fullname(ns, proto.name());
 	for (const auto& one : proto.enum_type()) {
-		if (!one.options().deprecated()) {
+		if (!IsDeprecated(one)) {
 			enum_.insert(Fullname(fullname, one.name()));
 		}
 	}
 	std::unordered_map<std::string, const google::protobuf::DescriptorProto*> map_entries;
 	for (const auto& one : proto.nested_type()) {
-		if (one.options().deprecated()) {
+		if (IsDeprecated(one)) {
 			continue;
 		}
 		if (one.options().map_entry()) {
@@ -221,7 +233,7 @@ bool DescriptorPool::Register(const std::string& ns, const google::protobuf::Des
 	} else {
 		descriptor.fields.reserve(proto.field_size());
 		for (const auto& one : proto.field()) {
-			if (one.options().deprecated()) {
+			if (IsDeprecated(one)) {
 				continue;
 			}
 			auto& field = descriptor.fields[one.name()];
@@ -240,12 +252,12 @@ bool DescriptorPool::Register(const std::string& ns, const google::protobuf::Des
 
 bool DescriptorPool::Register(const google::protobuf::FileDescriptorProto& proto) {
 	for (const auto& one : proto.enum_type()) {
-		if (!one.options().deprecated()) {
+		if (!IsDeprecated(one)) {
 			enum_.insert(Fullname(proto.package(), one.name()));
 		}
 	}
 	for (const auto& one : proto.message_type()) {
-		if (one.options().deprecated()) {
+		if (IsDeprecated(one)) {
 			continue;
 		}
 		if (!Register(proto.package(), one)) {

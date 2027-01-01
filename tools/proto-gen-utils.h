@@ -216,9 +216,13 @@ static bool ValidateGeneratorMessage(
 
 	if (alias) {
 		const auto& field = proto.field(0);
-		if (!IsRepeated(field)) {
+		if (!IsRepeated(field) || field.number() != 1) {
 			return ProtoCacheSchemaError(
-				error, "alias field cannot be represented as a container: " + fullname);
+				error, "container alias must be repeated and numbered 1: " + fullname + "." + field.name());
+		}
+		if (field.options().deprecated()) {
+			return ProtoCacheSchemaError(
+				error, "deprecate the alias message instead of its field: " + fullname + "." + field.name());
 		}
 		return validate_type(field);
 	}

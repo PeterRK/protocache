@@ -361,7 +361,9 @@ TEST(PtotoCache, ReflectionAbsoluteTypes) {
 			map<int32, .test.Mode> modes = 6;
 			.test.Rows rows = 7;
 			.test.Index index = 8;
-			.other.Child external = 9;
+			.other.Child external = 9 [deprecated = false];
+			int32 obsolete = 10 [deprecated = true];
+			message Old { option deprecated = true; int32 value = 1; }
 		}
 	)proto";
 	for (bool resolved : {false, true}) {
@@ -387,6 +389,8 @@ TEST(PtotoCache, ReflectionAbsoluteTypes) {
 		auto root = pool.Find("test.Root");
 		ASSERT_NE(root, nullptr);
 		ASSERT_EQ(pool.Find(".test.Root"), root);
+		EXPECT_EQ(root->fields.count("obsolete"), 0U);
+		EXPECT_EQ(pool.Find("test.Root.Old"), nullptr);
 		auto small = pool.Find("test.Small");
 		auto nested = pool.Find("test.Root.Nested");
 		ASSERT_NE(small, nullptr);
@@ -434,7 +438,8 @@ TEST(PtotoCache, ReflectionAbsoluteGlobalTypes) {
 	google::protobuf::FileDescriptorProto file;
 	ASSERT_TRUE(protocache::ParseProto(
 		"syntax = \"proto3\"; message Child { int32 value = 1; } "
-		"message Root { .Child child = 1; }", &file));
+		"message Root { message Child { bool flag = 1; } "
+		".Child child = 1; Child local = 2; Root self = 3; }", &file));
 	protocache::reflection::DescriptorPool pool;
 	ASSERT_TRUE(pool.Register(file));
 	auto root = pool.Find("Root");
@@ -442,6 +447,8 @@ TEST(PtotoCache, ReflectionAbsoluteGlobalTypes) {
 	ASSERT_EQ(pool.Find(".Root"), root);
 	ASSERT_EQ(root->fields.at("child").value_type, "Child");
 	ASSERT_EQ(root->fields.at("child").value_descriptor, pool.Find("Child"));
+	ASSERT_EQ(root->fields.at("local").value_descriptor, pool.Find("Root.Child"));
+	ASSERT_EQ(root->fields.at("self").value_descriptor, root);
 }
 
 TEST(PtotoCache, BigObject) {
