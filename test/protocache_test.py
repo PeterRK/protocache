@@ -186,6 +186,22 @@ class ProtoCachePythonTest(unittest.TestCase):
         self.assertEqual(loaded.i32, 42)
         self.assertEqual(loaded.str, "slice")
 
+    def test_view_indices_do_not_wrap(self):
+        raw = test_pc.Main(i32=7, i32v=[8], strv=["abc"]).Serialize()
+        view = pc._protocache.MessageView.from_bytes(raw)
+        self.assertEqual(view.get(0, pc.I32), 7)
+        for method, args in ((view.has_field, ()), (view.get, (pc.I32,)),
+                             (view.get_array, ()), (view.get_map, ())):
+            with self.assertRaises(OverflowError):
+                method(1 << 32, *args)
+
+        for field, kind, first in ((test_pc.Main._field_i32v, pc.I32, 8),
+                                   (test_pc.Main._field_strv, pc.STRING, "abc")):
+            array = view.get_array(field)
+            self.assertEqual(array.get(0, kind), first)
+            with self.assertRaises((IndexError, OverflowError)):
+                array.get(1 << 32, kind)
+
     def test_deserialize_materializes_before_return(self):
         source = bytearray(test_pc.Main(i32=7, str="stable", data=b"payload").Serialize())
         loaded = test_pc.Main.Deserialize(memoryview(source))

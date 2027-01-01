@@ -172,8 +172,8 @@ static inline void CollectScalarVector(const flatbuffers::Table& table, const re
 	if (vec == nullptr) {
 		return;
 	}
-	for (auto v : *vec) {
-		value += v;
+	for (flatbuffers::uoffset_t i = 0; i < vec->size(); ++i) {
+		value += vec->Get(i);
 	}
 }
 

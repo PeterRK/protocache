@@ -5,6 +5,7 @@
 #include <iostream>
 #include <fstream>
 #include <memory>
+#include <string_view>
 #include <gflags/gflags.h>
 #include <google/protobuf/dynamic_message.h>
 #include "protocache/extension/utils.h"
@@ -15,6 +16,21 @@ DEFINE_string(schema, "schema.proto", "schema file");
 DEFINE_string(root, "", "root message name");
 DEFINE_bool(flat, true, "output protocache binary instead of protobuf binary");
 DEFINE_bool(compress, false, "compress flat binary");
+
+static int WriteOutput(std::string_view data) {
+	std::ofstream output(FLAGS_output, std::ios::binary);
+	if (!output) {
+		std::cerr << "fail to open file for output: " << FLAGS_output << std::endl;
+		return 2;
+	}
+	output.write(data.data(), data.size());
+	output.close();
+	if (!output) {
+		std::cerr << "fail to write file: " << FLAGS_output << std::endl;
+		return 2;
+	}
+	return 0;
+}
 
 int main(int argc, char* argv[]) {
 	google::ParseCommandLineFlags(&argc, &argv, true);
@@ -52,33 +68,25 @@ int main(int argc, char* argv[]) {
 		std::cerr << "fail to load json: " << FLAGS_input << std::endl;
 		return -3;
 	}
-	std::ofstream output(FLAGS_output, std::ios::binary);
-	if (!output) {
-		std::cerr << "fail to open file for output: " << FLAGS_output << std::endl;
-		return 2;
-	}
-	if (FLAGS_flat) {
-		protocache::Buffer buf;
-		if (!protocache::Serialize(*message, &buf)) {
+	std::string data;
+	if (!FLAGS_flat) {
+		if (!message->SerializePartialToString(&data)) {
 			std::cerr << "fail to serialize" << std::endl;
 			return -4;
 		}
-		auto view = buf.View();
-		if (FLAGS_compress) {
-			std::string cooked;
-			protocache::Compress(reinterpret_cast<const uint8_t*>(view.data()), view.size()*4U, &cooked);
-			output.write(cooked.data(), cooked.size());
-		} else {
-			output.write(reinterpret_cast<const char*>(view.data()), view.size()*4U);
-		}
-	} else {
-		auto data = message->SerializePartialAsString();
-		output.write(data.data(), data.size());
+		return WriteOutput(data);
 	}
-	output.close();
-	if (!output) {
-		std::cerr << "fail to write file: " << FLAGS_output << std::endl;
-		return 2;
+
+	protocache::Buffer buf;
+	if (!protocache::Serialize(*message, &buf)) {
+		std::cerr << "fail to serialize" << std::endl;
+		return -4;
 	}
-	return 0;
+	auto view = buf.View();
+	auto size = view.size() * sizeof(uint32_t);
+	if (FLAGS_compress) {
+		protocache::Compress(reinterpret_cast<const uint8_t*>(view.data()), size, &data);
+		return WriteOutput(data);
+	}
+	return WriteOutput({reinterpret_cast<const char*>(view.data()), size});
 }

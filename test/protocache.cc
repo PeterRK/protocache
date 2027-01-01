@@ -808,6 +808,31 @@ TEST(PtotoCacheEX, RootContainers) {
 		}
 	}
 
+	for (int size : {0, 1, 4}) {
+		SCOPED_TRACE(size);
+		protocache::ArrayEX<int64_t> numbers;
+		protocache::ArrayEX<bool> flags;
+		for (int i = 0; i < size; i++) {
+			numbers.emplace_back((1LL << 40) + i);
+			flags.emplace_back(i % 2 == 0);
+		}
+		protocache::Buffer buffer;
+		ASSERT_TRUE(numbers.Serialize(&buffer));
+		auto raw = buffer.View();
+		ASSERT_EQ(raw.size(), 1U + 2U * size);
+		protocache::ArrayT<int64_t> values(raw.data(), raw.end());
+		ASSERT_EQ(values.Size(), size);
+		for (int i = 0; i < size; i++) EXPECT_EQ(values[i], numbers[i]);
+
+		buffer.Clear();
+		ASSERT_TRUE(flags.Serialize(&buffer));
+		raw = buffer.View();
+		ASSERT_EQ(raw.size(), protocache::WordSize(size + 1));
+		protocache::ArrayT<bool> bits(raw.data(), raw.end());
+		ASSERT_EQ(bits.Size(), size);
+		for (int i = 0; i < size; i++) EXPECT_EQ(bits[i], flags[i]);
+	}
+
 	for (bool value : {false, true}) {
 		protocache::MapEX<int32_t, bool> flags;
 		flags.emplace(7, value);

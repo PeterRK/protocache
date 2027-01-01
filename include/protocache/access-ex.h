@@ -122,10 +122,18 @@ private:
 public:
 	ArrayEX() = default;
 	ArrayEX(const uint32_t* data, const uint32_t* end) {
-		auto view = Array(data, end);
-		this->core_.resize(view.Size());
-		for (size_t i = 0; i < this->core_.size(); i++) {
-			Extract(view[i].GetObject(end), end, this->core_[i]);
+		if constexpr (std::is_same_v<T, Slice<char>> || std::is_same_v<T, Slice<uint8_t>>) {
+			auto view = ArrayT<Slice<char>>(data, end);
+			this->core_.reserve(view.Size());
+			for (auto one : view) {
+				this->core_.emplace_back(one.data(), one.size());
+			}
+		} else {
+			auto view = Array(data, end);
+			this->core_.resize(view.Size());
+			for (size_t i = 0; i < this->core_.size(); i++) {
+				Extract(view[i].GetObject(end), end, this->core_[i]);
+			}
 		}
 	}
 	bool Serialize(Buffer* buf, const uint32_t* end=nullptr) const {
@@ -152,6 +160,10 @@ struct ScalarArrayEX : public BaseArrayEX<T> {
 		auto view = Array(data, end).Numbers<T>();
 		this->core_.assign(view.begin(), view.end());
 	};
+	bool Serialize(Buffer* buf, const uint32_t* end=nullptr) const {
+		Unit dummy;
+		return Serialize(*buf, dummy, end) && Spill(*buf, dummy);
+	}
 	bool Serialize(Buffer& buf, Unit& unit, const uint32_t*) const {
 		static_assert(sizeof(T) == 4 || sizeof(T) == 8);
 		constexpr unsigned m = sizeof(T) / 4;
@@ -178,6 +190,10 @@ struct ArrayEX<bool> final : BaseArrayEX<bool> {
 		auto view = String(data, end).GetBoolArray();
 		this->core_.resize(view.size());
 		memcpy(this->core_.data(), view.data(), view.size());
+	}
+	bool Serialize(Buffer* buf, const uint32_t* end=nullptr) const {
+		Unit dummy;
+		return Serialize(*buf, dummy, end) && Spill(*buf, dummy);
 	}
 	bool Serialize(Buffer& buf, Unit& unit, const uint32_t*) const {
 		return ::protocache::Serialize(Slice<uint8_t>(core_), buf, unit);
@@ -219,22 +235,6 @@ struct ArrayEX<double> final : ScalarArrayEX<double> {
 	ArrayEX() = default;
 	ArrayEX(const uint32_t* data, const uint32_t* end) : ScalarArrayEX<double>(data, end) {}
 };
-
-template <> inline ArrayEX<Slice<char>>::ArrayEX(const uint32_t* data, const uint32_t* end) {
-	auto view = ArrayT<Slice<char>>(data, end);
-	core_.reserve(view.Size());
-	for (auto one : view) {
-		core_.emplace_back(one.data(), one.size());
-	}
-}
-
-template <> inline ArrayEX<Slice<uint8_t>>::ArrayEX(const uint32_t* data, const uint32_t* end) {
-	auto view = ArrayT<Slice<char>>(data, end);
-	core_.reserve(view.Size());
-	for (auto one : view) {
-		core_.emplace_back(one.data(), one.size());
-	}
-}
 
 template <typename Key, typename Val>
 class MapEX final {

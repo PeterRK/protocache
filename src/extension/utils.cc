@@ -103,7 +103,9 @@ bool DumpJson(const google::protobuf::Message& message, const std::string& path)
 	if (!ofs) {
 		return false;
 	}
-	return !!ofs.write(data.data(), data.size());
+	ofs.write(data.data(), data.size());
+	ofs.close();
+	return !ofs.fail();
 }
 
 } // protocache

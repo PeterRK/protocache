@@ -405,22 +405,36 @@ static PyObject* MapView_from_bytes(PyObject*, PyObject* arg) {
 	return CreateMapView(storage, ptr, ptr + storage->size());
 }
 
-static PyObject* MessageView_has_field(MessageView* self, PyObject* arg) {
-	auto id = PyLong_AsUnsignedLong(arg);
+static bool ReadFieldId(PyObject* arg, unsigned* id) {
+	auto value = PyLong_AsLongLong(arg);
 	if (PyErr_Occurred()) {
+		return false;
+	}
+	if (value < 0 || value > std::numeric_limits<unsigned>::max()) {
+		PyErr_SetString(PyExc_OverflowError, "ProtoCache field id out of range");
+		return false;
+	}
+	*id = static_cast<unsigned>(value);
+	return true;
+}
+
+static PyObject* MessageView_has_field(MessageView* self, PyObject* arg) {
+	unsigned id;
+	if (!ReadFieldId(arg, &id)) {
 		return nullptr;
 	}
 	protocache::Message msg(self->ptr, self->end);
 	if (!msg) {
 		Py_RETURN_FALSE;
 	}
-	return PyBool_FromLong(msg.HasField(static_cast<unsigned>(id), self->end));
+	return PyBool_FromLong(msg.HasField(id, self->end));
 }
 
 static PyObject* MessageView_get(MessageView* self, PyObject* args) {
+	PyObject* arg;
 	unsigned id;
 	int kind;
-	if (!PyArg_ParseTuple(args, "Ii", &id, &kind)) {
+	if (!PyArg_ParseTuple(args, "Oi", &arg, &kind) || !ReadFieldId(arg, &id)) {
 		return nullptr;
 	}
 	protocache::Message msg(self->ptr, self->end);
@@ -433,8 +447,8 @@ static PyObject* MessageView_get(MessageView* self, PyObject* args) {
 }
 
 static PyObject* MessageView_get_array(MessageView* self, PyObject* arg) {
-	auto id = PyLong_AsUnsignedLong(arg);
-	if (PyErr_Occurred()) {
+	unsigned id;
+	if (!ReadFieldId(arg, &id)) {
 		return nullptr;
 	}
 	protocache::Message msg(self->ptr, self->end);
@@ -442,12 +456,12 @@ static PyObject* MessageView_get_array(MessageView* self, PyObject* arg) {
 		PyErr_SetString(PyExc_ValueError, "invalid ProtoCache message view");
 		return nullptr;
 	}
-	return CreateArrayView(self->storage, msg.GetField(static_cast<unsigned>(id), self->end).GetObject(self->end), self->end);
+	return CreateArrayView(self->storage, msg.GetField(id, self->end).GetObject(self->end), self->end);
 }
 
 static PyObject* MessageView_get_map(MessageView* self, PyObject* arg) {
-	auto id = PyLong_AsUnsignedLong(arg);
-	if (PyErr_Occurred()) {
+	unsigned id;
+	if (!ReadFieldId(arg, &id)) {
 		return nullptr;
 	}
 	protocache::Message msg(self->ptr, self->end);
@@ -455,7 +469,7 @@ static PyObject* MessageView_get_map(MessageView* self, PyObject* arg) {
 		PyErr_SetString(PyExc_ValueError, "invalid ProtoCache message view");
 		return nullptr;
 	}
-	return CreateMapView(self->storage, msg.GetField(static_cast<unsigned>(id), self->end).GetObject(self->end), self->end);
+	return CreateMapView(self->storage, msg.GetField(id, self->end).GetObject(self->end), self->end);
 }
 
 template <typename T>
@@ -503,28 +517,6 @@ static PyObject* ArrayView_size(ArrayView* self, PyObject* arg) {
 }
 
 template <typename T>
-static PyObject* ArrayScalarGet(const uint32_t* ptr, const uint32_t* end, Py_ssize_t index) {
-	protocache::ArrayT<T> view(ptr, end);
-	if (!view || index < 0 || static_cast<uint32_t>(index) >= view.Size()) {
-		PyErr_SetString(PyExc_IndexError, "ProtoCache array index out of range");
-		return nullptr;
-	}
-	if constexpr (std::is_same_v<T, bool>) {
-		return PyBool_FromLong(view[static_cast<unsigned>(index)]);
-	} else if constexpr (std::is_same_v<T, uint32_t>) {
-		return PyLong_FromUnsignedLong(view[static_cast<unsigned>(index)]);
-	} else if constexpr (std::is_same_v<T, uint64_t>) {
-		return PyLong_FromUnsignedLongLong(view[static_cast<unsigned>(index)]);
-	} else if constexpr (std::is_same_v<T, int64_t>) {
-		return PyLong_FromLongLong(view[static_cast<unsigned>(index)]);
-	} else if constexpr (std::is_floating_point_v<T>) {
-		return PyFloat_FromDouble(view[static_cast<unsigned>(index)]);
-	} else {
-		return PyLong_FromLong(view[static_cast<unsigned>(index)]);
-	}
-}
-
-template <typename T>
 static PyObject* ScalarToPy(T value) {
 	if constexpr (std::is_same_v<T, bool>) {
 		return PyBool_FromLong(value);
@@ -539,6 +531,16 @@ static PyObject* ScalarToPy(T value) {
 	} else {
 		return PyLong_FromLong(value);
 	}
+}
+
+template <typename T>
+static PyObject* ArrayScalarGet(const uint32_t* ptr, const uint32_t* end, Py_ssize_t index) {
+	protocache::ArrayT<T> view(ptr, end);
+	if (!view || index < 0 || static_cast<size_t>(index) >= view.Size()) {
+		PyErr_SetString(PyExc_IndexError, "ProtoCache array index out of range");
+		return nullptr;
+	}
+	return ScalarToPy<T>(view[static_cast<unsigned>(index)]);
 }
 
 template <typename T>
@@ -612,7 +614,7 @@ static PyObject* ArrayView_get(ArrayView* self, PyObject* args) {
 		default:
 		{
 			protocache::Array view(self->ptr, self->end);
-			if (!view || index < 0 || static_cast<uint32_t>(index) >= view.Size()) {
+			if (!view || index < 0 || static_cast<size_t>(index) >= view.Size()) {
 				PyErr_SetString(PyExc_IndexError, "ProtoCache array index out of range");
 				return nullptr;
 			}

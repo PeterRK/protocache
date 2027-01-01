@@ -82,3 +82,29 @@ expect_rejected_schema("syntax = \"proto3\"; message M { int32 x = 1 [deprecated
 expect_rejected_schema("syntax = \"proto3\"; message M { int32 x = 8; }" "too sparse")
 expect_rejected_schema("syntax = \"proto3\"; message Old { option deprecated = true; }
     message M { map<int32, Old> x = 1; }" "unavailable type")
+
+if(GENERATOR_NAME STREQUAL "pcpy")
+    expect_rejected_schema([=[syntax = "proto3";
+        message A { enum Status { OPEN = 0; } Status status = 1; }
+        message B { enum Status { PAID = 0; } Status status = 1; }]=]
+        "duplicate Python name Status")
+
+    file(WRITE "${OUTPUT_DIR}/leaf.proto" [=[syntax = "proto3";
+        message Leaf { int32 value = 1; }]=])
+    file(WRITE "${OUTPUT_DIR}/bridge.proto" [=[syntax = "proto3";
+        import public "leaf.proto"; message Bridge { Leaf leaf = 1; }]=])
+    file(WRITE "${OUTPUT_DIR}/root.proto" [=[syntax = "proto3";
+        import "bridge.proto"; message Root { Leaf leaf = 1; }]=])
+    execute_process(
+        COMMAND ${generator_command} "-I${OUTPUT_DIR}" "${OUTPUT_DIR}/root.proto"
+        RESULT_VARIABLE result
+        ERROR_VARIABLE error
+    )
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Failed to resolve public import: ${error}")
+    endif()
+    file(READ "${OUTPUT_DIR}/root_pc.py" content)
+    if(NOT content MATCHES "import leaf_pc " OR content MATCHES "import bridge_pc ")
+        message(FATAL_ERROR "Expected only the referenced dependency in root_pc.py")
+    endif()
+endif()
