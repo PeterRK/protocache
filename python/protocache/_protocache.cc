@@ -1509,7 +1509,7 @@ static PyObject* CompileSchemaObject(PyObject* schema_obj) {
 	auto& schema = out->schema;
 	schema.new_name.reset(PyUnicode_InternFromString("__new__"));
 	if (!schema.new_name) return nullptr;
-	schema.present_name.reset(PyUnicode_InternFromString("_present"));
+	schema.present_name.reset(PyUnicode_InternFromString("_pc.present"));
 	if (!schema.present_name) return nullptr;
 	try {
 		schema.fields.resize(n);

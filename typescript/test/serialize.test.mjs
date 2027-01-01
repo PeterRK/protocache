@@ -269,6 +269,42 @@ test("rejects invalid JS values, isolated surrogates, and cycles", () => {
   assert.equal(deep[0].serialize().byteLength > 0, true);
 });
 
+test("repeated fields and maps count toward the decode depth limit", () => {
+  for (const keyKind of [pc.Kind.None, pc.Kind.String]) {
+    class Tree extends pc.Message {}
+    Tree.schema = pc.messageSchemaV1([
+      ["children", 0, true, keyKind, pc.Kind.Message, () => Tree],
+    ]);
+
+    function parent(child) {
+      const node = new Tree();
+      node.children = keyKind === pc.Kind.None
+        ? [child]
+        : new Map([["child", child]]);
+      return node;
+    }
+
+    // Each edge visits a container and then its child message.
+    let root = new Tree();
+    for (let i = 0; i < 128; ++i) root = parent(root);
+    assert.ok(Tree.deserialize(root.serialize()) instanceof Tree);
+    assert.throws(() => parent(root).serialize(), /nesting depth/);
+  }
+});
+
+test("an empty container at the depth limit needs no further descent", () => {
+  const arrays = pc.arraySchemaV1(pc.Kind.Array, () => arrays);
+  const maps = pc.mapSchemaV1(pc.Kind.String, pc.Kind.Map, () => maps);
+  for (const schema of [arrays, maps]) {
+    const wrap = schema === arrays ? (v) => [v] : (v) => new Map([["k", v]]);
+    let root = schema === arrays ? [] : new Map();
+    for (let i = 0; i < 256; ++i) root = wrap(root);
+    const bytes = pc.serialize(schema, root);
+    assert.doesNotThrow(() => pc.deserialize(schema, bytes));
+    assert.throws(() => pc.serialize(schema, wrap(root)), /nesting depth/);
+  }
+});
+
 function failOnce(type) {
   let failed = false;
   return () => {

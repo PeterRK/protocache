@@ -216,6 +216,22 @@ class ProtoCachePythonTest(unittest.TestCase):
         self.assertFalse(obj.HasField(Weird._field_schema))
         self.assertEqual(Weird.Deserialize(obj.Serialize()).schema, 7)
 
+    def test_message_fields_named_self_and_present(self):
+        class Record(pc.Message):
+            _schema = (
+                ("self", 0, False, pc.NONE, pc.I32, None),
+                ("_present", 1, False, pc.NONE, pc.I32, None),
+            )
+
+        for value in (0, 12):
+            obj = Record(self=7, _present=value)
+            self.assertFalse(obj.HasField(0))
+            loaded = Record.Deserialize(obj.Serialize())
+            self.assertEqual(loaded.self, 7)
+            self.assertEqual(loaded._present, value)
+            self.assertTrue(loaded.HasField(0))
+            self.assertEqual(loaded.HasField(1), value != 0)
+
     def test_constructed_message_is_sparse_until_deserialized(self):
         obj = test_pc.Main(i32=7)
         self.assertFalse(obj.HasField(test_pc.Main._field_i32))

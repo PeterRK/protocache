@@ -52,7 +52,7 @@ int main(int argc, char* argv[]) {
 		std::cerr << "fail to load json: " << FLAGS_input << std::endl;
 		return -3;
 	}
-	std::ofstream output(FLAGS_output);
+	std::ofstream output(FLAGS_output, std::ios::binary);
 	if (!output) {
 		std::cerr << "fail to open file for output: " << FLAGS_output << std::endl;
 		return 2;
@@ -74,6 +74,11 @@ int main(int argc, char* argv[]) {
 	} else {
 		auto data = message->SerializePartialAsString();
 		output.write(data.data(), data.size());
+	}
+	output.close();
+	if (!output) {
+		std::cerr << "fail to write file: " << FLAGS_output << std::endl;
+		return 2;
 	}
 	return 0;
 }

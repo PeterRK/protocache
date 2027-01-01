@@ -19,11 +19,7 @@ using FileProto = ::google::protobuf::FileDescriptorProto;
 
 struct MessageInfo {
 	std::string file;
-	std::string fullname;
 	std::string py_name;
-	std::string proto_name;
-	std::string parent;
-	bool alias = false;
 };
 
 struct PyValue {
@@ -150,23 +146,15 @@ static bool IsIgnoredDependency(const std::string& path) {
 }
 
 static void CollectMessages(const std::string& ns, const MessageProto& proto,
-							const std::string& file, const std::string& prefix,
-							const std::string& parent) {
+							const std::string& file, const std::string& prefix) {
 	if (proto.options().map_entry() || proto.options().deprecated()) {
 		return;
 	}
 	auto fullname = NaiveJoinName(ns, proto.name());
 	auto py_name = PyClassName(prefix, proto.name());
-	MessageInfo info;
-	info.file = file;
-	info.fullname = fullname;
-	info.py_name = py_name;
-	info.proto_name = proto.name();
-	info.parent = parent;
-	info.alias = g_alias_book.find(fullname) != g_alias_book.end();
-	g_messages.emplace(fullname, info);
+	g_messages.emplace(fullname, MessageInfo{file, py_name});
 	for (auto& one : proto.nested_type()) {
-		CollectMessages(fullname, one, file, py_name, fullname);
+		CollectMessages(fullname, one, file, py_name);
 	}
 }
 
@@ -320,31 +308,6 @@ static std::string GenSchemaEntry(const std::string& owner, const FieldProto& fi
 	return SchemaEntry(name, id, false, "_pc.NONE", value);
 }
 
-static std::string GenAliasClass(const MessageInfo& info) {
-	std::ostringstream oss;
-	auto it = g_alias_book.find(info.fullname);
-	if (it == g_alias_book.end()) {
-		g_failed = true;
-		return {};
-	}
-	auto& alias = it->second;
-	if (alias.key_type == TYPE_NONE) {
-		auto value = ValueOf(alias.value_type, alias.value_class);
-		oss << "class " << info.py_name << "(_pc.Array):\n"
-			<< "    schema = (_pc.NONE, " << value.kind << ", " << ValueTypeSpec(value) << ")\n\n\n";
-	} else {
-		if (!CanBeKey(alias.key_type)) {
-			std::cerr << "illegal alias map key type: " << alias.key_type << std::endl;
-			g_failed = true;
-		}
-		auto value = ValueOf(alias.value_type, alias.value_class);
-		oss << "class " << info.py_name << "(_pc.Map):\n"
-			<< "    schema = (" << KindName(alias.key_type) << ", "
-			<< value.kind << ", " << ValueTypeSpec(value) << ")\n\n\n";
-	}
-	return oss.str();
-}
-
 static std::string GenMessage(const std::string& ns, const MessageProto& proto) {
 	if (proto.options().map_entry() || proto.options().deprecated()) {
 		return {};
@@ -365,8 +328,10 @@ static std::string GenMessage(const std::string& ns, const MessageProto& proto) 
 			oss << GenEnum(one);
 		}
 	}
-	if (info->second.alias) {
-		oss << GenAliasClass(info->second);
+	auto alias = g_alias_book.find(fullname);
+	if (alias != g_alias_book.end()) {
+		auto base = alias->second.key_type == TYPE_NONE ? "_pc.Array" : "_pc.Map";
+		oss << "class " << info->second.py_name << "(" << base << "):\n    pass\n\n\n";
 		return oss.str();
 	}
 
@@ -405,7 +370,18 @@ static std::string GenSchema(const std::string& ns, const MessageProto& proto) {
 		g_failed = true;
 		return {};
 	}
-	if (info->second.alias) {
+	// Alias values can refer to a later class or to the alias itself.
+	auto alias = g_alias_book.find(fullname);
+	if (alias != g_alias_book.end()) {
+		const auto& type = alias->second;
+		if (type.key_type != TYPE_NONE && !CanBeKey(type.key_type)) {
+			std::cerr << "illegal alias map key type: " << type.key_type << std::endl;
+			g_failed = true;
+		}
+		auto key = type.key_type == TYPE_NONE ? "_pc.NONE" : KindName(type.key_type);
+		auto value = ValueOf(type.value_type, type.value_class);
+		oss << info->second.py_name << ".schema = (" << key << ", "
+			<< value.kind << ", " << ValueTypeSpec(value) << ")\n\n";
 		return oss.str();
 	}
 	auto fields = FieldsInOrder(proto);
@@ -528,7 +504,7 @@ int main() {
 			ns = "." + proto.package();
 		}
 		for (auto& one : proto.message_type()) {
-			CollectMessages(ns, one, proto.name(), {}, {});
+			CollectMessages(ns, one, proto.name(), {});
 		}
 	}
 

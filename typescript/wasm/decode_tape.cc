@@ -430,6 +430,7 @@ bool VisitArray(
   if (!IsComplex(plan.value_kind)) {
     return width == ScalarWidthWords(plan.value_kind);
   }
+  if (count == 0) return true;
   if (depth >= kMaximumDepth || plan.child == kNoType) return false;
   for (uint32_t index = 0; index < count; ++index) {
     Location child;
@@ -507,7 +508,7 @@ bool VisitMap(
       return false;
     }
   }
-  if (!IsComplex(plan.value_kind)) return true;
+  if (count == 0 || !IsComplex(plan.value_kind)) return true;
   if (depth >= kMaximumDepth || plan.child == kNoType) return false;
   for (uint32_t index = 0; index < count; ++index) {
     const auto value = body + index * stride + key_width;

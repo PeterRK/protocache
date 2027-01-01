@@ -32,7 +32,7 @@ class Message:
     _schema = ()
     _internal_schema = None
 
-    def __init__(self, **kwargs):
+    def __init__(self, /, **kwargs):
         self.__dict__.update(kwargs)
 
     @classmethod
@@ -48,7 +48,8 @@ class Message:
         return schema
 
     def HasField(self, field_id):
-        present = self.__dict__.get("_present")
+        # A dot cannot occur in a Protobuf field name.
+        present = self.__dict__.get("_pc.present")
         return present is not None and field_id in present
 
     def Serialize(self):

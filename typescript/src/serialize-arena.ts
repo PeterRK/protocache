@@ -612,7 +612,9 @@ function compileMessageWriter(type: MessageConstructor<Message>): ArenaWriter {
           field.repeated, field.keyKind, field.valueKind, fieldValue,
         )) continue;
         arena.writeU32(field.id);
-        field.write(arena, fieldValue, context, depth);
+        // Repeated fields (including maps) add a container before their values.
+        const fieldDepth = field.repeated ? nextDepth(depth) : depth;
+        field.write(arena, fieldValue, context, fieldDepth);
         count += 1;
       }
       arena.view.setUint32(start + 8, count, true);

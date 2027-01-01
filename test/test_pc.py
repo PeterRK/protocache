@@ -15,19 +15,19 @@ class Small(_pc.Message):
 
 
 class Vec2D_Vec1D(_pc.Array):
-    schema = (_pc.NONE, _pc.F32, None)
+    pass
 
 
 class Vec2D(_pc.Array):
-    schema = (_pc.NONE, _pc.ARRAY, Vec2D_Vec1D)
+    pass
 
 
 class ArrMap_Array(_pc.Array):
-    schema = (_pc.NONE, _pc.F32, None)
+    pass
 
 
 class ArrMap(_pc.Map):
-    schema = (_pc.STRING, _pc.ARRAY, ArrMap_Array)
+    pass
 
 
 class Main(_pc.Message):
@@ -86,6 +86,14 @@ Small._schema = (
     ("flag", Small._field_flag, False, _pc.NONE, _pc.BOOL, None),
     ("str", Small._field_str, False, _pc.NONE, _pc.STRING, None),
 )
+
+Vec2D_Vec1D.schema = (_pc.NONE, _pc.F32, None)
+
+Vec2D.schema = (_pc.NONE, _pc.ARRAY, Vec2D_Vec1D)
+
+ArrMap_Array.schema = (_pc.NONE, _pc.F32, None)
+
+ArrMap.schema = (_pc.STRING, _pc.ARRAY, ArrMap_Array)
 
 Main._schema = (
     ("i32", Main._field_i32, False, _pc.NONE, _pc.I32, None),
