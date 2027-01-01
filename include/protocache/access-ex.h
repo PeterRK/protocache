@@ -84,6 +84,10 @@ static inline bool Serialize(const T& obj, const uint32_t*, Buffer& buf, Unit& u
 	return Serialize(obj, buf, unit);
 }
 
+static inline bool Serialize(Adapter<bool>::TypeEX obj, const uint32_t*, Buffer& buf, Unit& unit) {
+	return Serialize(static_cast<bool>(obj), buf, unit);
+}
+
 template <typename T>
 static inline bool Serialize(const ArrayEX<T>& obj, const uint32_t* end, Buffer& buf, Unit& unit) {
 	return obj.Serialize(buf, unit, end);

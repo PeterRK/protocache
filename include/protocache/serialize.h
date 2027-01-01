@@ -92,6 +92,7 @@ static void FoldField(Buffer& buf, Unit& unit) {
 template<typename T>
 static inline bool Serialize(T v, Buffer& buf, Unit& unit) {
 	static_assert(std::is_scalar_v<T>);
+	static_assert(sizeof(T) == 4 || sizeof(T) == 8);
 	unit.len = sizeof(T)/sizeof(uint32_t);
 	*reinterpret_cast<T*>(unit.data) = v;
 	return true;

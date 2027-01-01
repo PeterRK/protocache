@@ -731,6 +731,15 @@ TEST(PtotoCacheEX, RootContainers) {
 			EXPECT_EQ((*it).Value(raw.end()), 11);
 		}
 	}
+
+	for (bool value : {false, true}) {
+		protocache::MapEX<int32_t, bool> flags;
+		flags.emplace(7, value);
+		protocache::Buffer buffer;
+		ASSERT_TRUE(flags.Serialize(&buffer));
+		ASSERT_EQ(buffer.Size(), 3U);
+		EXPECT_EQ(buffer.View()[2], static_cast<uint32_t>(value));
+	}
 }
 
 TEST(PtotoCacheEX, Tiny) {
