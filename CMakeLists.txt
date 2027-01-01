@@ -168,7 +168,18 @@ if(WITH_TEST AND WITH_TOOLS)
         set(PROTOCACHE_PROTOC_EXECUTABLE "${Protobuf_PROTOC_EXECUTABLE}")
     endif()
 
-    add_dependencies(protocache-test protoc-gen-pccx protoc-gen-pcpy protoc-gen-pcts)
+    add_dependencies(protocache-test protoc-gen-pccx protoc-gen-pcpy protoc-gen-pcts
+        protoc-gen-pcjv protoc-gen-pc.net)
+
+    add_test(
+        NAME protocache-generator-imports
+        COMMAND ${CMAKE_COMMAND}
+            -DPROTOC_EXECUTABLE=${PROTOCACHE_PROTOC_EXECUTABLE}
+            -DJAVA_PLUGIN=$<TARGET_FILE:protoc-gen-pcjv>
+            -DCSHARP_PLUGIN=$<TARGET_FILE:protoc-gen-pc.net>
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/generated/imports
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyImports.cmake
+    )
 
     add_test(
         NAME protocache-generator-cpp

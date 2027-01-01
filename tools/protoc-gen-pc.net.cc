@@ -11,63 +11,7 @@
 #include <unordered_map>
 #include "proto-gen-utils.h"
 
-static std::unordered_map<std::string, AliasUnit> g_alias_book;
 static std::unordered_map<std::string, std::string> g_cs_names;
-
-static void CollectAlias(const std::string& ns, const std::string& cs_ns, const ::google::protobuf::EnumDescriptorProto& proto) {
-	auto fullname = NaiveJoinName(ns, proto.name());
-	auto cs_name = NaiveJoinName(cs_ns, proto.name());
-	g_cs_names.emplace(fullname, cs_name);
-}
-
-static bool CollectAlias(const std::string& ns, const std::string& cs_ns, const ::google::protobuf::DescriptorProto& proto) {
-	if (proto.options().deprecated()) return true;
-	auto fullname = NaiveJoinName(ns, proto.name());
-	auto cs_name = NaiveJoinName(cs_ns, proto.name());
-	g_cs_names.emplace(fullname, cs_name);
-	for (auto& one : proto.enum_type()) {
-		CollectAlias(fullname, cs_name, one);
-	}
-	std::unordered_map<std::string, const ::google::protobuf::DescriptorProto*> map_entries;
-	for (auto& one : proto.nested_type()) {
-		if (one.options().map_entry()) {
-			map_entries.emplace(NaiveJoinName(fullname, one.name()), &one);
-			continue;
-		}
-		if (!CollectAlias(fullname, cs_name, one)) {
-			return false;
-		}
-	}
-	if (!IsAlias(proto, true)) {
-		if (proto.field_size() == 1 && IsRepeated(proto.field(0))) {
-			std::cerr << fullname << " may be alias?" << std::endl;
-		}
-		return true;
-	}
-	// alias
-	auto& field = proto.field(0);
-	if (!IsRepeated(field) || field.number() != 1) {
-		std::cerr << "container alias must be repeated and numbered 1: " << fullname << std::endl;
-		return false;
-	}
-	if (field.options().deprecated()) {
-		return true;
-	}
-	AliasUnit unit;
-	unit.value_type = field.type();
-	if (field.type() == ::google::protobuf::FieldDescriptorProto::TYPE_MESSAGE) {
-		auto it = map_entries.find(field.type_name());
-		if (it != map_entries.end()) {
-			unit.key_type = it->second->field(0).type();
-			unit.value_type = it->second->field(1).type();
-			unit.value_class = it->second->field(1).type_name();
-		} else {
-			unit.value_class = field.type_name();
-		}
-	}
-	g_alias_book.emplace(std::move(fullname), std::move(unit));
-	return true;
-}
 
 static const char* BasicCsType(::google::protobuf::FieldDescriptorProto::Type type) {
 	switch (type) {
@@ -106,7 +50,7 @@ static std::string CalcAliasName(const AliasUnit& alias) {
 	if (alias.value_type == ::google::protobuf::FieldDescriptorProto::TYPE_MESSAGE) {
 		auto it = g_cs_names.find(alias.value_class);
 		if (it == g_cs_names.end()) {
-			std::cerr << "cannot find java name for: " << alias.value_class << std::endl;
+			std::cerr << "missing C# namespace for type: " << alias.value_class << std::endl;
 			return {};
 		}
 		value_type = it->second.c_str();
@@ -173,16 +117,13 @@ static std::string GenEnum(const ::google::protobuf::EnumDescriptorProto& proto)
 static std::string GenMessage(const std::string& ns, const ::google::protobuf::DescriptorProto& proto) {
 	auto fullname = NaiveJoinName(ns, proto.name());
 	std::ostringstream oss;
-	std::unordered_map<std::string, const ::google::protobuf::DescriptorProto*> map_entries;
+	const auto map_entries = CollectMapEntries(fullname, proto);
 
 	oss << "public class " << proto.name() << " : global::";
-
-	auto alias = g_alias_book.find(fullname);
-	if (alias != g_alias_book.end()) {
-		auto cs_type = CalcAliasName(alias->second);
-		if (cs_type.empty()) {
-			return {};
-		}
+	const bool alias = IsAlias(proto, kJavaAndCSharp.extended_alias);
+	if (alias) {
+		auto cs_type = CalcAliasName(ContainerType(proto.field(0), map_entries));
+		if (cs_type.empty()) return {};
 		oss << cs_type;
 	} else {
 		oss << "ProtoCache.IUnit";
@@ -194,14 +135,8 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 			oss << AddIndent(GenEnum(one));
 		}
 	}
-	for (auto& one : proto.nested_type()) {
-		if (one.options().deprecated()) {
-			continue;
-		}
-		if (one.options().map_entry()) {
-			map_entries.emplace(NaiveJoinName(fullname, one.name()), &one);
-			continue;
-		}
+	for (const auto& one : proto.nested_type()) {
+		if (one.options().deprecated() || one.options().map_entry()) continue;
 		auto piece = GenMessage(fullname, one);
 		if (piece.empty()) {
 			std::cerr << "fail to gen code for message: " << one.name() << std::endl;
@@ -210,11 +145,11 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 		oss << AddIndent(piece);
 	}
 
-	auto fields = FieldsInOrder(proto);
-	if (alias != g_alias_book.end()) {
+	if (alias) {
 		oss << "}\n\n";
 		return oss.str();
 	}
+	auto fields = FieldsInOrder(proto);
 	std::unordered_set<std::string> member_names {
 		proto.name(), "Init", "HasField", "_core_"
 	};
@@ -256,10 +191,6 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 	}
 
 	for (auto one : fields) {
-		if (one->name() == "_") {
-			std::cerr << "found illegal field in message " << fullname << std::endl;
-			return {};
-		}
 		oss << "\tpublic const ushort _" << one->name() << " = " << (one->number()-1) << ";\n";
 	}
 	oss << "\n\tprivate global::ProtoCache.Message _core_;\n"
@@ -304,22 +235,14 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 			{
 				std::string cs_type;
 				if (IsRepeated(*one)) {
-					AliasUnit unit;
-					unit.value_type = one->type();
-					auto it = map_entries.find(one->type_name());
-					if (it != map_entries.end()) {
-						unit.key_type = it->second->field(0).type();
-						unit.value_type = it->second->field(1).type();
-						unit.value_class = it->second->field(1).type_name();
-					} else {
-						unit.value_class = one->type_name();
-					}
-					cs_type = CalcAliasName(unit);
+					cs_type = CalcAliasName(ContainerType(*one, map_entries));
 				} else {
 					auto it = g_cs_names.find(one->type_name());
-					if (it != g_cs_names.end()) {
-						cs_type = it->second;
+					if (it == g_cs_names.end()) {
+						std::cerr << "missing C# namespace for type: " << one->type_name() << std::endl;
+						return {};
 					}
+					cs_type = it->second;
 				}
 				if (cs_type.empty()) {
 					return {};
@@ -433,42 +356,25 @@ int main() {
 	response.set_supported_features(
 		::google::protobuf::compiler::CodeGeneratorResponse::FEATURE_PROTO3_OPTIONAL);
 	std::string schema_error;
-	if (!ValidateGeneratorInput(request, &schema_error, true)) {
+	if (!ValidateGeneratorInput(request, &schema_error, kJavaAndCSharp)) {
 		response.set_error(schema_error);
 		response.SerializeToFileDescriptor(STDOUT_FILENO);
 		return 0;
 	}
 
-	for (auto& proto : request.proto_file()) {
-		std::string ns;
-		if (!proto.package().empty()) {
-			ns = '.' + proto.package();
-		}
+	for (const auto& proto : request.proto_file()) {
+		const auto& cs_ns = proto.options().csharp_namespace();
+		if (cs_ns.empty()) continue;
+		const std::string ns = proto.package().empty() ? "" : "." + proto.package();
+		for (const auto& one : proto.message_type()) CollectMessageNames(ns, cs_ns, one, g_cs_names);
+	}
+
+	std::unordered_set<std::string> files(request.file_to_generate().begin(), request.file_to_generate().end());
+	for (const auto& proto : request.proto_file()) {
+		if (!files.count(proto.name())) continue;
 		if (proto.options().csharp_namespace().empty()) {
 			std::cerr << "cs namespace is unspecified in file: " << proto.name() << std::endl;
 			return -1;
-		}
-		auto cs_ns = proto.options().csharp_namespace();
-		for (auto& one : proto.enum_type()) {
-			CollectAlias(ns, cs_ns, one);
-		}
-		for (auto& one : proto.message_type()) {
-			if (!CollectAlias(ns, cs_ns, one)) {
-				std::cerr << "fail to collect alias from file: " << proto.name() << std::endl;
-				return -1;
-			}
-		}
-	}
-
-	std::unordered_set<std::string> files;
-	files.reserve(request.file_to_generate_size());
-	for (auto& one : request.file_to_generate()) {
-		files.insert(one);
-	}
-
-	for (auto& proto : request.proto_file()) {
-		if (files.find(proto.name()) == files.end()) {
-			continue;
 		}
 		auto one = response.add_file();
 		one->set_name(ConvertFilename(proto.name()));

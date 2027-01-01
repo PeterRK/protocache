@@ -94,6 +94,41 @@ struct AliasUnit {
 	std::string value_class;
 };
 
+static inline void CollectMessageNames(
+		const std::string& ns, const std::string& target_ns,
+		const google::protobuf::DescriptorProto& proto,
+		std::unordered_map<std::string, std::string>& names) {
+	if (proto.options().deprecated() || proto.options().map_entry()) return;
+	auto fullname = NaiveJoinName(ns, proto.name());
+	auto target_name = NaiveJoinName(target_ns, proto.name());
+	names.emplace(fullname, target_name);
+	for (const auto& nested : proto.nested_type()) {
+		CollectMessageNames(fullname, target_name, nested, names);
+	}
+}
+
+using MapEntryTypes = std::unordered_map<std::string, const google::protobuf::DescriptorProto*>;
+
+static inline MapEntryTypes CollectMapEntries(
+		const std::string& fullname, const google::protobuf::DescriptorProto& proto) {
+	MapEntryTypes entries;
+	for (const auto& nested : proto.nested_type()) {
+		if (nested.options().map_entry()) {
+			entries.emplace(NaiveJoinName(fullname, nested.name()), &nested);
+		}
+	}
+	return entries;
+}
+
+static inline AliasUnit ContainerType(
+		const google::protobuf::FieldDescriptorProto& field, const MapEntryTypes& entries) {
+	auto it = entries.find(field.type_name());
+	if (it == entries.end()) return {TYPE_NONE, field.type(), field.type_name()};
+	const auto& entry = *it->second;
+	const auto& value = entry.field(1);
+	return {entry.field(0).type(), value.type(), value.type_name()};
+}
+
 static std::vector<const ::google::protobuf::FieldDescriptorProto*> FieldsInOrder(const ::google::protobuf::DescriptorProto& proto) {
 	std::vector<const ::google::protobuf::FieldDescriptorProto*> out;
 	out.reserve(proto.field_size());
@@ -153,41 +188,47 @@ static inline bool ProtoCacheSchemaError(
 	return false;
 }
 
+struct GeneratorTypes {
+	// Only imported messages that still need validation have a non-null pointer.
+	std::unordered_map<std::string, const google::protobuf::DescriptorProto*> declarations;
+	std::vector<std::pair<std::string, const google::protobuf::DescriptorProto*>> pending;
+};
+
 // Collect names before checking references so declaration order and cycles do not matter.
 static void CollectGeneratorTypes(
 		const std::string& ns,
 		const google::protobuf::RepeatedPtrField<google::protobuf::DescriptorProto>& messages,
 		const google::protobuf::RepeatedPtrField<google::protobuf::EnumDescriptorProto>& enums,
-		std::unordered_set<std::string>& types) {
+		GeneratorTypes& types, bool check_on_use) {
 	for (const auto& item : enums) {
-		if (!item.options().deprecated()) types.insert(NaiveJoinName(ns, item.name()));
+		if (!item.options().deprecated()) types.declarations.emplace(NaiveJoinName(ns, item.name()), nullptr);
 	}
 	for (const auto& message : messages) {
 		if (message.options().deprecated() || message.options().map_entry()) continue;
 		if (std::none_of(message.field().begin(), message.field().end(),
 				[](const auto& field) { return !field.options().deprecated(); })) continue;
 		auto name = NaiveJoinName(ns, message.name());
-		types.insert(name);
-		CollectGeneratorTypes(name, message.nested_type(), message.enum_type(), types);
+		types.declarations.emplace(name, check_on_use ? &message : nullptr);
+		CollectGeneratorTypes(name, message.nested_type(), message.enum_type(), types, check_on_use);
 	}
 }
 
 // Check producer constraints here, without imposing them on reflection or readers.
 static bool ValidateGeneratorMessage(
-		const std::string& ns,
+		const std::string& fullname,
 		const ::google::protobuf::DescriptorProto& proto,
-		const std::unordered_set<std::string>& types,
+		GeneratorTypes& types,
 		std::string* error,
-		bool extended_alias) {
+		bool extended_alias, bool check_nested = true) {
 	using FieldProto = ::google::protobuf::FieldDescriptorProto;
 	if (proto.options().map_entry() || proto.options().deprecated()) return true;
-	const auto fullname = NaiveJoinName(ns, proto.name());
 	std::unordered_map<std::string, const ::google::protobuf::DescriptorProto*> map_entries;
 	for (const auto& nested : proto.nested_type()) {
 		if (nested.options().deprecated()) continue;
 		if (nested.options().map_entry()) {
 			map_entries.emplace(NaiveJoinName(fullname, nested.name()), &nested);
-		} else if (!ValidateGeneratorMessage(fullname, nested, types, error, extended_alias)) {
+		} else if (check_nested && !ValidateGeneratorMessage(
+				NaiveJoinName(fullname, nested.name()), nested, types, error, extended_alias)) {
 			return false;
 		}
 	}
@@ -207,10 +248,17 @@ static bool ValidateGeneratorMessage(
 		if (!value->has_type() || !IsSupportedProtoCacheFieldType(value->type())) {
 			return ProtoCacheSchemaError(error, "unsupported field type: " + fullname + "." + field.name());
 		}
-		if ((value->type() == FieldProto::TYPE_MESSAGE || value->type() == FieldProto::TYPE_ENUM) &&
-				!types.count(value->type_name())) {
-			return ProtoCacheSchemaError(error, "unavailable type " + value->type_name() +
-				" referenced by " + fullname + "." + field.name());
+		if (value->type() == FieldProto::TYPE_MESSAGE || value->type() == FieldProto::TYPE_ENUM) {
+			auto it = types.declarations.find(value->type_name());
+			if (it == types.declarations.end()) {
+				return ProtoCacheSchemaError(error, "unavailable type " + value->type_name() +
+					" referenced by " + fullname + "." + field.name());
+			}
+			// Queue an imported message only once, even when references form cycles.
+			if (it->second != nullptr) {
+				types.pending.emplace_back(it->first, it->second);
+				it->second = nullptr;
+			}
 		}
 		return true;
 	};
@@ -233,8 +281,8 @@ static bool ValidateGeneratorMessage(
 	int max_number = 0;
 	bool active = false;
 	for (const auto& field : proto.field()) {
-		if (field.name() == "_") {
-			return ProtoCacheSchemaError(error, "non-alias message contains reserved alias field: " + fullname + "._");
+		if (field.name() == "_" || (extended_alias && field.name() == "_x_")) {
+			return ProtoCacheSchemaError(error, "non-alias message contains reserved alias field: " + fullname + "." + field.name());
 		}
 		if (field.number() <= 0 || field.number() > 6387) {
 			return ProtoCacheSchemaError(error, "field number is outside the ProtoCache range: " +
@@ -259,17 +307,26 @@ static bool ValidateGeneratorMessage(
 	return true;
 }
 
+struct GeneratorOptions {
+	bool extended_alias;
+	bool check_imports;
+};
+
+static constexpr GeneratorOptions kJavaAndCSharp{true, true};
+
 static bool ValidateGeneratorInput(
 		const ::google::protobuf::compiler::CodeGeneratorRequest& request,
 		std::string* error,
-		bool extended_alias = false) {
+		GeneratorOptions options = {}) {
 	std::unordered_set<std::string> files;
 	files.reserve(request.file_to_generate_size());
 	for (const auto& file : request.file_to_generate()) files.insert(file);
-	std::unordered_set<std::string> types;
+	GeneratorTypes types;
 	for (const auto& file : request.proto_file()) {
+		bool check_on_use = options.check_imports && !files.count(file.name());
+		if (check_on_use && file.syntax() != "proto3") continue;
 		const std::string ns = file.package().empty() ? "" : "." + file.package();
-		CollectGeneratorTypes(ns, file.message_type(), file.enum_type(), types);
+		CollectGeneratorTypes(ns, file.message_type(), file.enum_type(), types, check_on_use);
 	}
 	for (const auto& file : request.proto_file()) {
 		if (files.find(file.name()) == files.end()) continue;
@@ -278,8 +335,14 @@ static bool ValidateGeneratorInput(
 		}
 		const std::string ns = file.package().empty() ? "" : "." + file.package();
 		for (const auto& message : file.message_type()) {
-			if (!ValidateGeneratorMessage(ns, message, types, error, extended_alias)) return false;
+			if (!ValidateGeneratorMessage(NaiveJoinName(ns, message.name()), message, types, error, options.extended_alias)) return false;
 		}
+	}
+	// An import can contain unrelated legacy types. Only follow active references.
+	while (!types.pending.empty()) {
+		auto item = std::move(types.pending.back());
+		types.pending.pop_back();
+		if (!ValidateGeneratorMessage(item.first, *item.second, types, error, options.extended_alias, false)) return false;
 	}
 	return true;
 }
