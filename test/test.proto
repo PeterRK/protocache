@@ -78,6 +78,7 @@ message CyclicB {
 
 message Deprecated {
     int32 junk = 1 [deprecated = true];
+    Valid child = 8; // six gaps, counting the retired field
     message Valid {
         int32 val = 1;
     }

@@ -211,7 +211,7 @@ struct SchemaField {
 struct Schema {
 	std::vector<SchemaField> fields;
 	std::vector<const SchemaField*> write_order;
-	unsigned field_count = 1;
+	unsigned field_count = 0;
 	PyObjectPtr new_name;
 	PyObjectPtr present_name;
 };
@@ -1572,6 +1572,10 @@ static PyObject* MessageInstanceDict(PyObject* obj) {
 }
 
 static bool SerializeMessageObject(PyObject* obj, const Schema& schema, protocache::Buffer& buf, protocache::Unit& unit) {
+	if (schema.field_count == 0) {
+		PyErr_SetString(PyExc_ValueError, "cannot write a ProtoCache message without active fields");
+		return false;
+	}
 	ScopedRecursion recursion;
 	if (!recursion) return false;
 	std::vector<protocache::Unit> fields(schema.field_count);

@@ -21,6 +21,7 @@ static void CollectAlias(const std::string& ns, const std::string& cs_ns, const 
 }
 
 static bool CollectAlias(const std::string& ns, const std::string& cs_ns, const ::google::protobuf::DescriptorProto& proto) {
+	if (proto.options().deprecated()) return true;
 	auto fullname = NaiveJoinName(ns, proto.name());
 	auto cs_name = NaiveJoinName(cs_ns, proto.name());
 	g_cs_names.emplace(fullname, cs_name);
@@ -49,7 +50,6 @@ static bool CollectAlias(const std::string& ns, const std::string& cs_ns, const 
 		std::cerr << "container alias must be repeated and numbered 1: " << fullname << std::endl;
 		return false;
 	}
-	// A deprecated alias field leaves an ordinary message with no active fields.
 	if (field.options().deprecated()) {
 		return true;
 	}

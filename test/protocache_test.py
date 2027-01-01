@@ -272,6 +272,17 @@ class ProtoCachePythonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pc._protocache.compile_schema((("i32", test_pc.Main._field_i32, pc.I32),))
 
+    def test_empty_schema_is_read_only(self):
+        class Retired(pc.Message):
+            _schema = ()
+
+        raw = test_pc.Small(i32=42).Serialize()
+        retired = Retired.Deserialize(raw)
+        self.assertFalse(retired.HasField(0))
+        with self.assertRaisesRegex(ValueError, "active fields"):
+            retired.Serialize()
+        self.assertEqual(test_pc.Deprecated().Serialize(), bytes(4))
+
     def test_schema_field_ids(self):
         def field(name, field_id):
             return (name, field_id, False, pc.NONE, pc.I32, None)

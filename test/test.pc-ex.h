@@ -305,6 +305,37 @@ struct Deprecated final {
 		int32_t _val;
 	};
 
+	Deprecated() = default;
+	explicit Deprecated(const uint32_t* data, const uint32_t* end=nullptr) : __view__(data, end) {}
+	explicit Deprecated(const protocache::Slice<uint32_t>& data) : Deprecated(data.begin(), data.end()) {}
+	static protocache::Slice<uint32_t> Detect(const uint32_t* ptr, const uint32_t* end=nullptr) {
+		return ::test::Deprecated::Detect(ptr, end);
+	}
+	bool HasField(unsigned id, const uint32_t* end=nullptr) const noexcept {
+		return __view__.HasField(id, end);
+	}
+	bool Serialize(protocache::Buffer* buf, const uint32_t* end=nullptr) const {
+		protocache::Unit dummy;
+		return Serialize(*buf, dummy, end);
+	}
+	bool Serialize(protocache::Buffer& buf, protocache::Unit& unit, const uint32_t* end) const {
+		auto clean_head = __view__.CleanHead();
+		if (clean_head != nullptr) {
+			auto view = Detect(clean_head, end);
+			if (!view.empty()) return protocache::Copy(view, buf, unit);
+		}
+		std::array<protocache::Unit,8> parts;
+		auto last = buf.Size();
+		if (!__view__.SerializeField(_::child, end, _child, buf, parts[_::child])) return false;
+		return protocache::SerializeMessage(parts, buf, last, unit);
+	}
+
+	std::unique_ptr<::ex::test::Deprecated::Valid>& child(const uint32_t* end=nullptr) { return __view__.GetField(_::child, end, _child); }
+
+private:
+	using _ = ::test::Deprecated::_;
+	protocache::MessageEX<8> __view__;
+	std::unique_ptr<::ex::test::Deprecated::Valid> _child;
 };
 
 } // test

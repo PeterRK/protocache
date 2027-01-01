@@ -306,7 +306,14 @@ public:
 	}
 };
 
-struct Deprecated final {
+class Deprecated final {
+private:
+	Deprecated() = default;
+public:
+	struct _ {
+		static constexpr unsigned child = 7;
+	};
+
 	class Valid;
 
 	class Valid final {
@@ -333,6 +340,22 @@ struct Deprecated final {
 		}
 	};
 
+	bool operator!() const noexcept { return !protocache::Message::Cast(this); }
+	bool HasField(unsigned id, const uint32_t* end=nullptr) const noexcept { return protocache::Message::Cast(this).HasField(id,end); }
+
+	static protocache::Slice<uint32_t> Detect(const uint32_t* ptr, const uint32_t* end=nullptr) {
+		auto view = protocache::Message::Detect(ptr, end);
+		if (!view) return {};
+		protocache::Message core(ptr, end);
+		if (core.HasFieldsAfter(8) || core.HasField(0)) return {};
+		if (auto field = core.GetField(_::child, end); field.IsObjectOffset())
+			return protocache::DetectTail<const ::test::Deprecated::Valid*>(ptr, field, end);
+		return view;
+	}
+
+	const ::test::Deprecated::Valid* child(const uint32_t* end=nullptr) const noexcept {
+		return protocache::GetField<const ::test::Deprecated::Valid*>(protocache::Message::Cast(this), _::child, end);
+	}
 };
 
 } // test

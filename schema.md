@@ -14,7 +14,7 @@ and observable semantics conform to this document.
 | Schema feature | Portable ProtoCache rule | Difference from Protobuf |
 |---|---|---|
 | Syntax | Use `proto3`. | Required fields, explicit defaults, closed enums, groups, and proto2 presence are outside the ProtoCache schema contract. |
-| Normal message | Must declare at least one field. | Protobuf permits empty messages. Deprecated fields still reserve their numbers even though they are excluded from the ProtoCache schema view. |
+| Normal message | Must declare at least one non-deprecated field. | Protobuf permits empty messages. Retired fields keep their numbers and count toward density. |
 | Field number | Must be in `1..6387`. ProtoCache field ID is `number - 1`. | Protobuf permits field numbers through `2^29 - 1`, excluding its reserved interval. |
 | Field density | With `field_count` declared fields, `max_number - field_count` must be at most 6 or `max_number` must be at most `2 * field_count`. | Protobuf allows arbitrarily sparse legal field numbers. |
 | Field name `_` | Reserved for the alias convention described below. It is invalid as an ordinary field. | `_` is an ordinary legal Protobuf identifier. |
@@ -25,9 +25,27 @@ The 6387 limit is a limit on addressable message slots, not merely on the
 number of declared fields. See [data-format.md](data-format.md#message) for the
 message header layout.
 
-The density rule is a writer-side portability constraint, not a decoder limit.
-A reader can address sparse slots in an existing buffer, but serialization is
-not guaranteed for a schema outside the density bound.
+## Generation, writing and reading
+
+Code generators check the proto3 files selected for generation, including
+active nested messages. Active fields and map values must refer to available
+types, including across imports. A deprecated message and its nested
+declarations are skipped. When retiring the last field, retire the message
+and its remaining uses together, or keep an active field.
+
+Writers require at least one active field in each ordinary message schema
+they serialize. A valid message with all values at their defaults can still
+encode as a single zero word. Container aliases can still be empty.
+
+Generators and the Protobuf writer check density using all declared fields,
+including retired ones. Python and TypeScript runtime schemas only describe
+active fields. Their writers cannot infer the original declaration count
+from gaps, so authors of hand-written schemas must ensure density themselves.
+
+Reflection and readers may use historical or partial schemas, including empty
+and sparse views. Reading a buffer does not imply that the same schema can
+generate new bindings or write it back. Known fields still require compatible
+types and numbers. Buffer bounds and structural checks still apply.
 
 ## Scalar mapping
 

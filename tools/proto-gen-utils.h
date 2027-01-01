@@ -153,11 +153,30 @@ static inline bool ProtoCacheSchemaError(
 	return false;
 }
 
-// Generation feasibility is intentionally weaker than portable schema conformance.
-// Reject only structures that these generators cannot represent reliably.
+// Collect names before checking references so declaration order and cycles do not matter.
+static void CollectGeneratorTypes(
+		const std::string& ns,
+		const google::protobuf::RepeatedPtrField<google::protobuf::DescriptorProto>& messages,
+		const google::protobuf::RepeatedPtrField<google::protobuf::EnumDescriptorProto>& enums,
+		std::unordered_set<std::string>& types) {
+	for (const auto& item : enums) {
+		if (!item.options().deprecated()) types.insert(NaiveJoinName(ns, item.name()));
+	}
+	for (const auto& message : messages) {
+		if (message.options().deprecated() || message.options().map_entry()) continue;
+		if (std::none_of(message.field().begin(), message.field().end(),
+				[](const auto& field) { return !field.options().deprecated(); })) continue;
+		auto name = NaiveJoinName(ns, message.name());
+		types.insert(name);
+		CollectGeneratorTypes(name, message.nested_type(), message.enum_type(), types);
+	}
+}
+
+// Check producer constraints here, without imposing them on reflection or readers.
 static bool ValidateGeneratorMessage(
 		const std::string& ns,
 		const ::google::protobuf::DescriptorProto& proto,
+		const std::unordered_set<std::string>& types,
 		std::string* error,
 		bool extended_alias) {
 	using FieldProto = ::google::protobuf::FieldDescriptorProto;
@@ -168,53 +187,35 @@ static bool ValidateGeneratorMessage(
 		if (nested.options().deprecated()) continue;
 		if (nested.options().map_entry()) {
 			map_entries.emplace(NaiveJoinName(fullname, nested.name()), &nested);
-		} else if (!ValidateGeneratorMessage(fullname, nested, error, extended_alias)) {
+		} else if (!ValidateGeneratorMessage(fullname, nested, types, error, extended_alias)) {
 			return false;
 		}
 	}
 
-	auto fields = FieldsInOrder(proto);
-	const auto alias = IsAlias(proto, extended_alias);
-	if (!alias) {
-		std::unordered_set<int> numbers;
-		std::unordered_set<std::string> names;
-		for (const auto* field : fields) {
-			if (field->number() <= 0 || field->number() > 6387) {
-				return ProtoCacheSchemaError(
-					error, "field number is outside the ProtoCache range: " +
-						fullname + "." + field->name());
-			}
-			if (!numbers.insert(field->number()).second ||
-					!names.insert(field->name()).second) {
-				return ProtoCacheSchemaError(
-					error, "duplicate field name or number: " +
-						fullname + "." + field->name());
-			}
-		}
-	}
-
 	auto validate_type = [&](const FieldProto& field)->bool {
-		if (!field.has_type() || !IsSupportedProtoCacheFieldType(field.type())) {
-			return ProtoCacheSchemaError(
-				error, "unsupported field type: " + fullname + "." + field.name());
+		const auto* value = &field;
+		if (field.type() == FieldProto::TYPE_MESSAGE) {
+			auto found = map_entries.find(field.type_name());
+			if (found != map_entries.end()) {
+				const auto& entry = *found->second;
+				if (entry.field_size() != 2 || !CanBeKey(entry.field(0).type())) {
+					return ProtoCacheSchemaError(error, "unsupported map key type: " + fullname + "." + field.name());
+				}
+				value = &entry.field(1);
+			}
 		}
-		if (field.type() != FieldProto::TYPE_MESSAGE) return true;
-		auto found = map_entries.find(field.type_name());
-		if (found == map_entries.end()) return true;
-		const auto& entry = *found->second;
-		if (entry.field_size() != 2 || !CanBeKey(entry.field(0).type())) {
-			return ProtoCacheSchemaError(
-				error, "unsupported map key type: " + fullname + "." + field.name());
+		if (!value->has_type() || !IsSupportedProtoCacheFieldType(value->type())) {
+			return ProtoCacheSchemaError(error, "unsupported field type: " + fullname + "." + field.name());
 		}
-		if (!entry.field(1).has_type() ||
-				!IsSupportedProtoCacheFieldType(entry.field(1).type())) {
-			return ProtoCacheSchemaError(
-				error, "unsupported map value type: " + fullname + "." + field.name());
+		if ((value->type() == FieldProto::TYPE_MESSAGE || value->type() == FieldProto::TYPE_ENUM) &&
+				!types.count(value->type_name())) {
+			return ProtoCacheSchemaError(error, "unavailable type " + value->type_name() +
+				" referenced by " + fullname + "." + field.name());
 		}
 		return true;
 	};
 
-	if (alias) {
+	if (IsAlias(proto, extended_alias)) {
 		const auto& field = proto.field(0);
 		if (!IsRepeated(field) || field.number() != 1) {
 			return ProtoCacheSchemaError(
@@ -227,13 +228,33 @@ static bool ValidateGeneratorMessage(
 		return validate_type(field);
 	}
 
-	for (const auto* field : fields) {
-		if (field->name() == "_") {
-			return ProtoCacheSchemaError(
-				error, "non-alias message contains reserved alias field: " + fullname + "." +
-					field->name());
+	std::unordered_set<int> numbers;
+	std::unordered_set<std::string> names;
+	int max_number = 0;
+	bool active = false;
+	for (const auto& field : proto.field()) {
+		if (field.name() == "_") {
+			return ProtoCacheSchemaError(error, "non-alias message contains reserved alias field: " + fullname + "._");
 		}
-		if (!validate_type(*field)) return false;
+		if (field.number() <= 0 || field.number() > 6387) {
+			return ProtoCacheSchemaError(error, "field number is outside the ProtoCache range: " +
+				fullname + "." + field.name());
+		}
+		if (!numbers.insert(field.number()).second || !names.insert(field.name()).second) {
+			return ProtoCacheSchemaError(error, "duplicate field name or number: " + fullname + "." + field.name());
+		}
+		// Retired fields reserve their number and count towards density.
+		max_number = std::max(max_number, field.number());
+		if (field.options().deprecated()) continue;
+		if (!validate_type(field)) return false;
+		active = true;
+	}
+	if (!active) {
+		return ProtoCacheSchemaError(error, "message has no active fields: " + fullname);
+	}
+	const int count = proto.field_size();
+	if (max_number - count > 6 && max_number > count * 2) {
+		return ProtoCacheSchemaError(error, "field numbers are too sparse: " + fullname);
 	}
 	return true;
 }
@@ -245,11 +266,19 @@ static bool ValidateGeneratorInput(
 	std::unordered_set<std::string> files;
 	files.reserve(request.file_to_generate_size());
 	for (const auto& file : request.file_to_generate()) files.insert(file);
+	std::unordered_set<std::string> types;
+	for (const auto& file : request.proto_file()) {
+		const std::string ns = file.package().empty() ? "" : "." + file.package();
+		CollectGeneratorTypes(ns, file.message_type(), file.enum_type(), types);
+	}
 	for (const auto& file : request.proto_file()) {
 		if (files.find(file.name()) == files.end()) continue;
+		if (file.syntax() != "proto3") {
+			return ProtoCacheSchemaError(error, "ProtoCache requires proto3: " + file.name());
+		}
 		const std::string ns = file.package().empty() ? "" : "." + file.package();
 		for (const auto& message : file.message_type()) {
-			if (!ValidateGeneratorMessage(ns, message, error, extended_alias)) return false;
+			if (!ValidateGeneratorMessage(ns, message, types, error, extended_alias)) return false;
 		}
 	}
 	return true;

@@ -981,23 +981,35 @@ TEST(PtotoCache, ExtensionUtilsFailurePaths) {
 }
 
 TEST(PtotoCache, SerializeRejectsUnsupportedShapes) {
-	std::string err;
-	{
-		google::protobuf::DescriptorPool pool(google::protobuf::DescriptorPool::generated_pool());
-		const google::protobuf::Descriptor* descriptor = nullptr;
-		ASSERT_TRUE(BuildDynamicSchema(
-				"syntax = \"proto3\";\n"
-				"package cov;\n"
-				"message Empty {}\n",
-				"cov.Empty", pool, &descriptor, &err));
-		google::protobuf::DynamicMessageFactory factory(&pool);
-		auto prototype = factory.GetPrototype(descriptor);
-		ASSERT_NE(prototype, nullptr);
-		std::unique_ptr<google::protobuf::Message> message(prototype->New());
-		protocache::Buffer buf;
-		ASSERT_FALSE(protocache::Serialize(*message, &buf));
+	google::protobuf::FileDescriptorProto file;
+	file.set_name("compatibility.proto");
+	ASSERT_TRUE(protocache::ParseProto(R"proto(
+		syntax = "proto3";
+		message Empty {}
+		message Retired { int32 old = 1 [deprecated = true]; }
+		message Sparse { int32 value = 8; }
+		message Valid { int32 old = 1 [deprecated = true]; int32 value = 8; }
+		message BadAlias { repeated int32 _ = 2; }
+		message Mixed { repeated int32 _ = 1; int32 value = 2; }
+	)proto", &file));
+	protocache::reflection::DescriptorPool reflection;
+	ASSERT_TRUE(reflection.Register(file));
+	google::protobuf::DescriptorPool pool;
+	auto* descriptor = pool.BuildFile(file);
+	ASSERT_NE(descriptor, nullptr);
+	google::protobuf::DynamicMessageFactory factory(&pool);
+	const uint32_t empty = 0;
+	for (int i = 0; i < descriptor->message_type_count(); i++) {
+		auto* type = descriptor->message_type(i);
+		SCOPED_TRACE(std::string(type->name()));
+		ASSERT_NE(reflection.Find(std::string(type->name())), nullptr);
+		std::unique_ptr<google::protobuf::Message> message(factory.GetPrototype(type)->New());
+		ASSERT_TRUE(protocache::Deserialize({&empty, 1}, message.get()));
+		protocache::Buffer buffer;
+		EXPECT_EQ(protocache::Serialize(*message, &buffer), type->name() == "Valid");
 	}
 
+	std::string err;
 	{
 		google::protobuf::DescriptorPool pool(google::protobuf::DescriptorPool::generated_pool());
 		const google::protobuf::Descriptor* descriptor = nullptr;
@@ -1012,6 +1024,8 @@ TEST(PtotoCache, SerializeRejectsUnsupportedShapes) {
 		auto prototype = factory.GetPrototype(descriptor);
 		ASSERT_NE(prototype, nullptr);
 		std::unique_ptr<google::protobuf::Message> message(prototype->New());
+		protocache::Buffer buf;
+		ASSERT_FALSE(protocache::Serialize(*message, &buf));
 		auto* reflection = message->GetReflection();
 		ASSERT_NE(reflection, nullptr);
 		const auto* field = descriptor->FindFieldByName("m");
@@ -1023,8 +1037,6 @@ TEST(PtotoCache, SerializeRejectsUnsupportedShapes) {
 		auto* entry_reflection = entry->GetReflection();
 		entry_reflection->SetBool(entry, key_field, true);
 		entry_reflection->SetInt32(entry, value_field, 7);
-
-		protocache::Buffer buf;
 		ASSERT_FALSE(protocache::Serialize(*message, &buf));
 	}
 }

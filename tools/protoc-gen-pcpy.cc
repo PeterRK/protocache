@@ -35,12 +35,10 @@ static std::unordered_map<std::string, std::string> g_import_aliases;
 static bool g_failed = false;
 
 static bool CollectAlias(const std::string& ns, const MessageProto& proto) {
+	if (proto.options().deprecated()) return true;
 	auto fullname = NaiveJoinName(ns, proto.name());
 	std::unordered_map<std::string, const MessageProto*> map_entries;
 	for (auto& one : proto.nested_type()) {
-		if (one.options().deprecated()) {
-			continue;
-		}
 		if (one.options().map_entry()) {
 			map_entries.emplace(NaiveJoinName(fullname, one.name()), &one);
 			continue;
@@ -345,14 +343,7 @@ static std::string GenMessage(const std::string& ns, const MessageProto& proto) 
 		}
 		oss << "    " << FieldAlias(*field) << " = " << (field->number() - 1) << "\n";
 	}
-	if (!fields.empty()) {
-		oss << "\n";
-	}
-	if (fields.empty()) {
-		oss << "    pass\n\n";
-	} else {
-		oss << "\n";
-	}
+	oss << "\n\n";
 	return oss.str();
 }
 
@@ -386,10 +377,6 @@ static std::string GenSchema(const std::string& ns, const MessageProto& proto) {
 	}
 	auto fields = FieldsInOrder(proto);
 	auto maps = MapEntries(proto, fullname);
-	if (fields.empty()) {
-		oss << info->second.py_name << "._schema = ()\n\n";
-		return oss.str();
-	}
 	oss << info->second.py_name << "._schema = (\n";
 	for (auto field : fields) {
 		if (field->name() == "_") {

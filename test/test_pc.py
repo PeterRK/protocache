@@ -79,7 +79,8 @@ class Deprecated_Valid(_pc.Message):
 
 
 class Deprecated(_pc.Message):
-    pass
+    _field_child = 7
+
 
 Small._schema = (
     ("i32", Small._field_i32, False, _pc.NONE, _pc.I32, None),
@@ -143,4 +144,6 @@ Deprecated_Valid._schema = (
     ("val", Deprecated_Valid._field_val, False, _pc.NONE, _pc.I32, None),
 )
 
-Deprecated._schema = ()
+Deprecated._schema = (
+    ("child", Deprecated._field_child, False, _pc.NONE, _pc.MESSAGE, Deprecated_Valid),
+)

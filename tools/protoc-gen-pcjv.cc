@@ -29,6 +29,7 @@ static void CollectAlias(const std::string& ns, const std::string& java_ns, cons
 }
 
 static bool CollectAlias(const std::string& ns, const std::string& java_ns, const ::google::protobuf::DescriptorProto& proto) {
+	if (proto.options().deprecated()) return true;
 	auto fullname = NaiveJoinName(ns, proto.name());
 	auto java_name = NaiveJoinName(java_ns, proto.name());
 	g_java_names.emplace(fullname, java_name);
@@ -225,7 +226,7 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 	}
 
 	auto fields = FieldsInOrder(proto);
-	if (IsAlias(proto, true) || fields.empty()) {
+	if (IsAlias(proto, true)) {
 		oss << "}\n";
 		return oss.str();
 	}

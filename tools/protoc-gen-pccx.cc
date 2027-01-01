@@ -14,6 +14,7 @@
 static std::unordered_map<std::string, AliasUnit> g_alias_book;
 
 static bool CollectAlias(const std::string& ns, const ::google::protobuf::DescriptorProto& proto) {
+	if (proto.options().deprecated()) return true;
 	auto fullname = NaiveJoinName(ns, proto.name());
 	std::unordered_map<std::string, const ::google::protobuf::DescriptorProto*> map_entries;
 	for (auto& one : proto.nested_type()) {
@@ -192,7 +193,7 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 	std::unordered_map<std::string, const ::google::protobuf::DescriptorProto*> map_entries;
 
 	auto fields = FieldsInOrder(proto);
-	if (IsAlias(proto) || fields.empty()) {
+	if (IsAlias(proto)) {
 		oss << "struct " << proto.name() << " final {\n";
 	} else {
 		oss << "class " << proto.name() << " final {\n"
@@ -264,17 +265,10 @@ static std::string GenMessage(const std::string& ns, const ::google::protobuf::D
 		}
 		oss << "};\n\n";
 		return oss.str();
-	} else if (fields.empty()) {
-		oss << "};\n\n";
-		return oss.str();
 	}
 
 	assert(!fields.empty());
 	const int max_number = fields.back()->number();
-	if (max_number > (12 + 25*255)) {
-		std::cerr << "too many fields in message " << proto.name() << std::endl;
-		return {};
-	}
 
 	oss << "\tbool operator!() const noexcept { return !protocache::Message::Cast(this); }\n"
 		<< "\tbool HasField(unsigned id, const uint32_t* end=nullptr) const noexcept { return protocache::Message::Cast(this).HasField(id,end); }\n\n"
@@ -615,10 +609,7 @@ static std::string GenMessageEX(const std::string& ns, const ::google::protobuf:
 	}
 
 	auto fields = FieldsInOrder(proto);
-	if (fields.empty()) {
-		oss << "};\n\n";
-		return oss.str();
-	}
+	assert(!fields.empty());
 	int max_id = fields.back()->number();
 
 	std::string cxx_ns;

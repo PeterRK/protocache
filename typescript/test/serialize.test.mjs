@@ -148,6 +148,16 @@ test("canonicalizes defaults to absent fields", () => {
   assert.equal(root.index.size, 0);
 });
 
+test("empty schemas remain readable but cannot be written", () => {
+  class Retired extends pc.Message {
+    static schema = pc.messageSchemaV1([]);
+  }
+  const retired = Retired.deserialize(new Small({ i32: 42 }).serialize());
+  assert.ok(retired instanceof Retired);
+  assert.throws(() => retired.serialize(), /active fields/);
+  assert.deepEqual(new testApi.Deprecated().serialize(), new Uint8Array(4));
+});
+
 test("writes out-of-line fields by id regardless of schema declaration order", () => {
   class Reversed extends pc.Message {
     data = new Uint8Array(80).fill(100);

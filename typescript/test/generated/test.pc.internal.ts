@@ -122,6 +122,7 @@ export class Deprecated_Valid extends $pc.Message {
 }
 
 export class Deprecated extends $pc.Message {
+  child?: Deprecated_Valid;
 
   static schema: $pc.MessageSchema<Deprecated>;
 
@@ -186,4 +187,5 @@ Deprecated_Valid.schema = $pc.messageSchemaV1<Deprecated_Valid>([
 ] satisfies $pc.MessageFieldsV1<Deprecated_Valid>);
 
 Deprecated.schema = $pc.messageSchemaV1<Deprecated>([
+  ["child", 7, false, $pc.Kind.None, $pc.Kind.Message, () => Deprecated_Valid],
 ] satisfies $pc.MessageFieldsV1<Deprecated>);

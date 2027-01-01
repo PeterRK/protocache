@@ -336,10 +336,10 @@ bool SerializeContext::Serialize(const google::protobuf::Message& message, Unit&
 	auto reflection = message.GetReflection();
 	auto descriptor = message.GetDescriptor();
 	auto field_count = descriptor->field_count();
-	if (field_count <= 0) {
+	if (field_count <= 0 || descriptor->options().deprecated()) {
 		return false;
 	}
-	auto max_id = 1;
+	int max_id = 0;
 	for (int i = 0; i < field_count; i++) {
 		auto field = descriptor->field(i);
 		if (field == nullptr || field->number() <= 0) {
@@ -350,28 +350,33 @@ bool SerializeContext::Serialize(const google::protobuf::Message& message, Unit&
 	if (max_id > (12 + 25*255) || (max_id - field_count > 6 && max_id > field_count*2)) {
 		return false;
 	}
+
+	bool active = false;
 	std::vector<const google::protobuf::FieldDescriptor*> fields(max_id, nullptr);
 	for (int i = 0; i < field_count; i++) {
 		auto field = descriptor->field(i);
-		if (field->options().deprecated()) {
-			continue;
+		if (field->name() == "_") {
+			if (field_count != 1 || field->number() != 1 || !field->is_repeated() ||
+					field->options().deprecated()) {
+				return false;
+			}
+			return field->is_map()
+				? SerializeMapField(message, reflection, field, unit)
+				: SerializeArrayField(message, reflection, field, unit);
+		}
+		if (field->options().deprecated()) continue;
+		if (field->is_map() &&
+				field->message_type()->map_key()->type() == google::protobuf::FieldDescriptor::TYPE_BOOL) {
+			return false;
 		}
 		auto j = field->number() - 1;
 		if (fields[j] != nullptr) {
 			return false;
 		}
 		fields[j] = field;
+		active = true;
 	}
-
-	if (fields.size() == 1 && fields.front() != nullptr && fields.front()->name() == "_") {
-		auto field = fields.front();
-		if (!field->is_repeated()) {
-			return false;
-		}
-		return field->is_map()
-			? SerializeMapField(message, reflection, field, unit)
-			: SerializeArrayField(message, reflection, field, unit);
-	}
+	if (!active) return false;
 
 	auto last = buf_.Size();
 	std::vector<Unit> parts(fields.size());
@@ -380,7 +385,6 @@ bool SerializeContext::Serialize(const google::protobuf::Message& message, Unit&
 		if (field == nullptr) {
 			continue;
 		}
-		//auto name = field->name().c_str();
 		auto& part = parts[i];
 		if (!SerializeField(message, reflection, field, part)) {
 			return false;
